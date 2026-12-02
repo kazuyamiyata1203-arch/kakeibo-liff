@@ -3,6 +3,8 @@
  * line_cash_bot/design/calendar_design.dc.html のとおり：カレンダー／明日／1週間／1か月／その先 → 予定を書く。
  * ・ユーザーIDは送らない。テンキーと同じく LIFF の IDトークンを送り、GAS（calendar.gs）が確かめる
  * ・予定の中身はこのファイルには書かない（開いたときに GAS から受け取る）。セリフも GAS の messages.gs から
+ * ・予定の行を押すと「編集」「消す」を選ぶ。編集は入力画面を中身入りで開き、「書き留める」で書き直す（16）
+ * ・ごみの日（16）は GAS から月ごとに受け取り、日付に ◇ の印、その日の一覧の上に種類を出す（予定ではないので押せない）
  * ・前半は計算だけ（テストで確かめる）、後半が画面の操作
  */
 (function (root) {
@@ -67,8 +69,9 @@
     return sortEvents(events.filter(function (e) { return e.date >= from && (to === null || e.date < to); }));
   }
 
-  /** 月の表のます目。日曜はじまり。予定のある日は、だれの予定かの点（奥様・旦那様・家族の順）。 */
-  function monthCells(y, m, today, sel, events) {
+  /** 月の表のます目。日曜はじまり。予定のある日は、だれの予定かの点（奥様・旦那様・家族の順）。
+   *  garbage（{ "yyyy-MM-dd": ["プラ", …] }。16）があれば、ごみの日は gomi に種類（印を付ける）。 */
+  function monthCells(y, m, today, sel, events, garbage) {
     var first = ymd(y, m, 1);
     var cells = [];
     for (var i = 0; i < dow(first); i++) cells.push({ blank: true });
@@ -78,9 +81,18 @@
       cells.push({
         date: date, day: d, dow: dow(date), today: date === today, sel: date === sel, count: evs.length,
         who: WHO_ORDER.filter(function (w) { return evs.some(function (e) { return e.who === w; }); }),
+        gomi: (garbage && garbage[date]) || [],
       });
     }
     return cells;
+  }
+
+  /** 予定を書く・直すときの入力の初めの中身（16）。e があれば、その予定の中身入り（直す）。 */
+  function formFor(e, sel, defaultWho) {
+    if (!e) return { editId: '', date: sel, title: '', hh: null, mm: null, who: defaultWho, requestId: '' };
+    var t = String(e.time || '').match(/^(\d{2}):(\d{2})$/);
+    return { editId: e.id, date: e.date, title: e.title, hh: t ? Number(t[1]) : null, mm: t ? Number(t[2]) : null,
+             who: e.who, requestId: '' };
   }
 
   function fill(text, vars) {
@@ -106,7 +118,7 @@
 
   var logic = { CAL_MEDIA: CAL_MEDIA, addDays: addDays, shiftMonth: shiftMonth, md: md, mdDow: mdDow, timeLabel: timeLabel,
                 toTime: toTime, sortEvents: sortEvents, filterTab: filterTab, monthCells: monthCells, listHead: listHead,
-                bubbleFor: bubbleFor, fill: fill };
+                bubbleFor: bubbleFor, fill: fill, formFor: formFor };
   if (typeof module !== 'undefined' && module.exports) { module.exports = logic; return; }
   if (root.KAKEIBO_VIEW !== 'calendar') return;   // テンキーのときは何もしない
 
@@ -123,13 +135,15 @@
     monthNum: $('calMonthNum'), monthName: $('calMonthName'), grid: $('calGrid'),
     listTitle: $('calListTitle'), listSub: $('calListSub'), items: $('calItems'),
     confirm: $('calConfirm'), confirmText: $('calConfirmText'), confirmNo: $('calConfirmNo'), confirmYes: $('calConfirmYes'),
-    form: $('calForm'), formDate: $('calFormDate'), title: $('calTitle'), timeText: $('calTimeText'),
+    confirmEdit: $('calConfirmEdit'), confirmCancel: $('calConfirmCancel'),
+    form: $('calForm'), formDate: $('calFormDate'), date: $('calDate'), title: $('calTitle'), timeText: $('calTimeText'),
     hours: $('calHours'), mins: $('calMins'), allDay: $('calAllDay'), whos: $('calWhos'), save: $('calSave'), back: $('calBack'),
   };
   var state = {
     texts: null, today: '', y: 0, m: 0, sel: '', tab: 'cal', events: {}, defaultWho: '奥様', who: WHO_ORDER,
-    flash: '', flashError: false, confirming: null, busy: false,
-    form: null,   // { title, hh, mm, who, requestId }
+    garbage: {},  // ごみの日（16）。{ "yyyy-MM-dd": ["プラ", …] }。見た月の分を GAS から受け取って足していく
+    flash: '', flashError: false, confirming: null, confirmStep: '', busy: false,
+    form: null,   // { editId（直すときの予定の ID。書くときは ''）, date, title, hh, mm, who, requestId }（formFor）
   };
 
   // カレンダーの部分を出す（テンキーの部分は calendar.css が隠す）。テンキーの動画は止める
@@ -183,6 +197,9 @@
       if (e.date.indexOf(month) === 0 || e.date >= state.today) delete state.events[id];
     });
     (r.events || []).forEach(function (e) { state.events[e.id] = e; });
+    Object.keys(state.garbage).forEach(function (d) { if (d.indexOf(month) === 0) delete state.garbage[d]; });
+    var g = r.garbage || {};
+    Object.keys(g).forEach(function (d) { state.garbage[d] = g[d]; });
   }
 
   function load() {
@@ -217,12 +234,13 @@
 
     var events = eventList();
     el.grid.textContent = '';
-    monthCells(state.y, state.m, state.today, state.sel, events).forEach(function (c) {
+    monthCells(state.y, state.m, state.today, state.sel, events, state.garbage).forEach(function (c) {
       var b = document.createElement('button');
       b.type = 'button';
       if (c.blank) { b.className = 'cal-cell blank'; b.tabIndex = -1; b.setAttribute('aria-hidden', 'true'); el.grid.appendChild(b); return; }
       b.className = 'cal-cell' + (c.today ? ' today' : '') + (c.sel ? ' sel' : '') + (c.dow === 0 ? ' sun' : c.dow === 6 ? ' sat' : '');
-      b.setAttribute('aria-label', state.m + '月' + c.day + '日' + (c.count ? '、予定' + c.count + '件' : ''));
+      b.setAttribute('aria-label', state.m + '月' + c.day + '日' + (c.count ? '、予定' + c.count + '件' : '') +
+                                   (c.gomi.length ? '、' + c.gomi.join('・') + 'の日' : ''));
       if (c.sel) b.setAttribute('aria-current', 'date');
       var num = document.createElement('span');
       num.className = 'cal-num';
@@ -234,6 +252,11 @@
         dot.className = 'cal-dot ' + WHO_CLASS[w];
         dots.appendChild(dot);
       });
+      if (c.gomi.length) {   // ごみの日：予定の丸い点とは違う、枠だけのひし形（16）
+        var gomi = document.createElement('span');
+        gomi.className = 'cal-gomi';
+        dots.appendChild(gomi);
+      }
       b.appendChild(num);
       b.appendChild(dots);
       b.addEventListener('click', function () {
@@ -248,6 +271,25 @@
     el.listTitle.textContent = head.title;
     el.listSub.textContent = head.sub;
     el.items.textContent = '';
+    var gomiTypes = state.tab === 'cal' ? (state.garbage[state.sel] || []) : [];
+    if (gomiTypes.length) {   // その日のごみ（16）：一覧の上に「プラ」「不燃小物」など。予定ではないので押せない
+      var gr = document.createElement('div');
+      gr.className = 'cal-gomi-row';
+      var gl = document.createElement('span');
+      gl.className = 'cal-gomi-label';
+      var gi = document.createElement('i');
+      gi.className = 'cal-gomi';
+      gl.appendChild(gi);
+      gl.appendChild(document.createTextNode(state.texts.CAL_GOMI_LABEL || 'ごみの日'));
+      gr.appendChild(gl);
+      gomiTypes.forEach(function (t) {
+        var chipEl = document.createElement('span');
+        chipEl.className = 'cal-gomi-chip';
+        chipEl.textContent = t;
+        gr.appendChild(chipEl);
+      });
+      el.items.appendChild(gr);
+    }
     if (!items.length) {
       var none = document.createElement('div');
       none.className = 'cal-empty';
@@ -277,11 +319,11 @@
       row.appendChild(when);
       row.appendChild(tag);
       row.appendChild(title);
-      row.addEventListener('click', function () { askDelete(e); });
+      row.addEventListener('click', function () { askAction(e); });
       el.items.appendChild(row);
     });
 
-    if (state.confirming) say(state.texts.CAL_DELETE_BUBBLE);
+    if (state.confirming) say(state.confirmStep === 'delete' ? state.texts.CAL_DELETE_BUBBLE : state.texts.CAL_ACTION_BUBBLE);
     else if (state.flash) say(state.flash, state.flashError);
     else say(bubbleFor(state.texts, state.tab, items.length, state.sel));
   }
@@ -315,17 +357,41 @@
     load();
   }
 
-  // ---- 消す ----
-  function askDelete(e) {
+  // ---- 予定の行を押したとき：「編集」「消す」を選ぶ（16）。「消す」はもう一度確かめる ----
+  function showConfirm(e, step) {
     state.confirming = e;
-    el.confirmText.textContent = fill(state.texts.CAL_DELETE_CONFIRM, { date: mdDow(e.date), title: e.title });
+    state.confirmStep = step;
+    var choose = step === 'choose';
+    el.confirmText.textContent = fill(choose ? state.texts.CAL_ACTION_CONFIRM : state.texts.CAL_DELETE_CONFIRM,
+                                      { date: mdDow(e.date), title: e.title });
+    el.confirmNo.hidden = choose;            // 選ぶとき：［編集］［消す］と下に「やめる」
+    el.confirmEdit.hidden = !choose;         // 消すのを確かめるとき：［やめる］［消す］（今までどおり）
+    el.confirmCancel.hidden = !choose;
+    el.confirmYes.className = choose ? 'ghost' : 'gold';
     el.confirm.hidden = false;
-    say(state.texts.CAL_DELETE_BUBBLE);
+    say(choose ? state.texts.CAL_ACTION_BUBBLE : state.texts.CAL_DELETE_BUBBLE);
   }
+
+  function askAction(e) { showConfirm(e, 'choose'); }
 
   function closeConfirm() {
     state.confirming = null;
+    state.confirmStep = '';
     el.confirm.hidden = true;
+  }
+
+  function confirmDelete() {
+    var e = state.confirming;
+    if (!e || state.busy) return;
+    if (state.confirmStep === 'choose') { showConfirm(e, 'delete'); return; }
+    deleteYes();
+  }
+
+  function confirmEdit() {
+    var e = state.confirming;
+    if (!e || state.busy) return;
+    closeConfirm();
+    openForm(e);
   }
 
   function deleteYes() {
@@ -354,14 +420,22 @@
   }
 
   // ---- 予定を書く ----
-  function openForm() {
+  /** 入力画面を開く。e（予定）を渡すと中身入りで開き、「書き留める」でその予定を書き直す（16）。 */
+  function openForm(e) {
     closeConfirm();
     clearFlash();
-    state.form = { title: '', hh: null, mm: null, who: state.defaultWho, requestId: '' };
-    el.title.value = '';
+    var ev = e && e.id ? e : null;   // 「＋ 予定を書く」から呼ばれたとき（押した合図が来る）は新しく書く
+    state.form = formFor(ev, state.sel, state.defaultWho);
+    el.title.value = state.form.title;
     render();
-    say(state.texts.CAL_FORM);
+    say(ev ? state.texts.CAL_EDIT_FORM : state.texts.CAL_FORM);
     root.scrollTo(0, 0);
+  }
+
+  function pickDate() {
+    var v = el.date.value;
+    if (state.form && /^\d{4}-\d{2}-\d{2}$/.test(v)) state.form.date = v;
+    renderForm();
   }
 
   function closeForm() {
@@ -381,7 +455,8 @@
 
   function renderForm() {
     var f = state.form;
-    el.formDate.textContent = mdDow(state.sel);
+    el.formDate.textContent = mdDow(f.date);
+    if (el.date.value !== f.date) el.date.value = f.date;
     el.timeText.textContent = timeLabel(toTime(f.hh, f.mm), state.texts.CAL_ALL_DAY);
     el.hours.textContent = '';
     for (var h = 0; h < 24; h++) {
@@ -424,21 +499,35 @@
     state.busy = true;
     if (!f.requestId) f.requestId = 'c' + Date.now().toString(36) + Math.floor(Math.random() * 1e9).toString(36);
     updateSave();
-    call({ action: 'liff_cal_add', date: state.sel, time: toTime(f.hh, f.mm), who: f.who, title: el.title.value.trim(),
-           requestId: f.requestId })
+    var body = { action: f.editId ? 'liff_cal_edit' : 'liff_cal_add', date: f.date, time: toTime(f.hh, f.mm), who: f.who,
+                 title: el.title.value.trim(), requestId: f.requestId };
+    if (f.editId) body.id = f.editId;
+    call(body)
       .then(function (r) {
         state.busy = false;
         if (!r || !r.ok) {
+          if (r && f.editId && (r.error === 'not_found' || r.error === 'already')) {   // 相手が消していた
+            delete state.events[f.editId];
+            state.form = null;
+            flash(r.message, true);
+            return;
+          }
           say((r && r.message) || state.texts.LIFF_FAILED, true);
           if (r && r.error !== 'failed') f.requestId = '';
           updateSave();
           return;
         }
-        state.events[r.event.id] = r.event;
+        state.events[r.event.id] = r.event;   // 直したときは同じ ID の予定が置き換わる
         state.form = null;
         state.tab = 'cal';
+        state.sel = r.event.date;              // 書いた（直した）日を選んだ状態で、その月を出す
+        var p = parse(r.event.date);
+        var moved = p.y !== state.y || p.m !== state.m;
+        state.y = p.y;
+        state.m = p.m;
         flash(r.message);
         root.scrollTo(0, 0);
+        if (moved) load();
       })
       .catch(function () {
         state.busy = false;
@@ -471,7 +560,10 @@
     el.title.addEventListener('input', updateSave);
     el.allDay.addEventListener('click', function () { state.form.hh = null; state.form.mm = null; renderForm(); });
     el.confirmNo.addEventListener('click', function () { closeConfirm(); render(); });
-    el.confirmYes.addEventListener('click', deleteYes);
+    el.confirmCancel.addEventListener('click', function () { closeConfirm(); render(); });
+    el.confirmEdit.addEventListener('click', confirmEdit);
+    el.confirmYes.addEventListener('click', confirmDelete);
+    el.date.addEventListener('change', pickDate);
     el.add.hidden = false;
     render();
   }

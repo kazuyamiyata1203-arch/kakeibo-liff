@@ -153,6 +153,7 @@
         <div class="cal-grid" id="calGrid"></div>
         <div class="cal-legend">
           <span><i class="who-wife"></i>奥様</span><span><i class="who-husband"></i>旦那様</span><span><i class="who-family"></i>家族</span>
+          <span><i class="cal-gomi"></i>ごみの日</span>
         </div>
       </div>
 
@@ -164,12 +165,15 @@
         <div id="calItems"></div>
       </div>
 
+      <!-- 予定の行を押したとき：まず「編集」「消す」を選ぶ（16）。「消す」なら、もう一度確かめる -->
       <div class="confirm" id="calConfirm" hidden>
         <div class="confirm-text" id="calConfirmText"></div>
         <div class="confirm-buttons">
           <button type="button" class="ghost" id="calConfirmNo">やめる</button>
+          <button type="button" class="gold" id="calConfirmEdit" hidden>編集</button>
           <button type="button" class="gold" id="calConfirmYes">消す</button>
         </div>
+        <button type="button" class="link" id="calConfirmCancel" hidden>やめる</button>
       </div>
     </section>
 
@@ -177,7 +181,12 @@
     <section class="cal-pane cal-form" id="calForm" hidden>
       <div class="cal-row-head cal-date-row">
         <div class="cal-label">日付</div>
-        <div class="cal-form-date" id="calFormDate"></div>
+        <!-- 日付を押すと、スマホの日付の選び方が開く（16：編集で日付を変えられる） -->
+        <label class="cal-date-pick">
+          <span class="cal-form-date" id="calFormDate"></span>
+          <span class="cal-date-change">変える</span>
+          <input class="cal-date-input" id="calDate" type="date" aria-label="日付を変える">
+        </label>
       </div>
       <div class="cal-field">
         <label class="cal-label" for="calTitle">予定の名前</label>
