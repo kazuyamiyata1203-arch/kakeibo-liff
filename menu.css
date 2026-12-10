@@ -49,6 +49,8 @@ html[data-view="stock"] .app { display: none !important; }
 .ml-status.st-ok, .ml-status.st-auto { color: #9fc9b0; border-color: rgba(159, 201, 176, 0.6); }
 .ml-status.st-ordered { color: #8fd3d0; border-color: rgba(143, 211, 208, 0.6); }
 .ml-status.st-change { color: #e2a9b4; border-color: rgba(226, 169, 180, 0.6); }
+.ml-status.st-none { opacity: 0.7; }
+.ml .ml-period-note { margin: 2px 0 4px; }
 
 .ml-day { display: flex; gap: 10px; align-items: flex-start; padding-bottom: 10px; border-bottom: 1px solid var(--line-soft); }
 .ml-day:last-of-type { border-bottom: none; padding-bottom: 0; }

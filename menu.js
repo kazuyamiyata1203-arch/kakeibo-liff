@@ -238,6 +238,7 @@
       h.appendChild(node('div', 'ml-period-title', b.label));
       h.appendChild(node('span', 'ml-status st-' + b.status, b.statusLabel));
       box.appendChild(h);
+      if (b.note) box.appendChild(node('div', 'ml-sub ml-period-note', b.note));   // C：コープは何日着・承認の期限
       b.days.forEach(function (d) { box.appendChild(dayRow(b, d)); });
       if (b.canApprove) box.appendChild(button('gold ml-approve shine', T('ML_APPROVE'), function () { askApprove(b); }));
       el.body.appendChild(box);
