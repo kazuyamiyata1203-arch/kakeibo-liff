@@ -89,8 +89,19 @@
     return j;
   }
 
+  /** C2：「特別な日にする」の欄のはじめの値（もう特別な日なら、その中身）。 */
+  function specialDraft(sp, kinds) {
+    var list = kinds && kinds.length ? kinds : ['ごちそう', '決まった料理', '献立いらない'];
+    if (sp && list.indexOf(sp.kind) >= 0) return { kind: sp.kind, content: sp.content || '', yearly: !!sp.yearly };
+    return { kind: list[0], content: '', yearly: false };
+  }
+  /** C2：送ってよい中身か（決まった料理は内容が要る）。 */
+  function specialReady(draft) {
+    return !!draft && !!draft.kind && (draft.kind !== '決まった料理' || !!String(draft.content || '').trim());
+  }
+
   var logic = { VIEWS: VIEWS, fill: fill, md: md, photoKind: photoKind, safeUrl: safeUrl, stateClass: stateClass,
-                recipeMeta: recipeMeta, appendPage: appendPage, stockBy: stockBy,
+                recipeMeta: recipeMeta, appendPage: appendPage, stockBy: stockBy, specialDraft: specialDraft, specialReady: specialReady,
                 failKind: failKind, failText: failText, readReply: readReply, FAIL_TEXT: FAIL_TEXT };
   if (typeof module !== 'undefined' && module.exports) { module.exports = logic; return; }
   if (VIEWS.indexOf(root.KAKEIBO_VIEW) < 0) return;   // テンキー・カレンダーのときは何もしない
@@ -276,8 +287,15 @@
         head.appendChild(node('span', 'ml-date', b.label));
         head.appendChild(node('span', 'ml-thu-name', T('ML_THURSDAY')));
         if (b.bento) head.appendChild(node('span', 'ml-chip bento', T('ML_BENTO_DAY')));
+        if (b.special) head.appendChild(node('span', 'ml-chip special', b.special.kind));
         th.appendChild(head);
+        if (b.special) th.appendChild(node('div', 'ml-special', b.special.text));
         th.appendChild(node('div', 'ml-sub', T('ML_THURSDAY_NOTE')));
+        if (b.specialEditable) {
+          var ta = node('div', 'ml-day-acts');
+          ta.appendChild(specialButton(b));
+          th.appendChild(ta);
+        }
         el.body.appendChild(th);
         return;
       }
@@ -301,12 +319,15 @@
     top.appendChild(node('span', 'ml-date', d.label));
     if (d.bento) top.appendChild(node('span', 'ml-chip bento', T('ML_BENTO_DAY')));
     if (d.dup) top.appendChild(node('span', 'ml-chip dup', d.dup));
+    if (d.special) top.appendChild(node('span', 'ml-chip special', d.special.kind));
     main.appendChild(top);
-    main.appendChild(node('div', 'ml-dish' + (d.name ? '' : ' none'), d.name || T('ML_NO_DISH')));
+    if (d.special) main.appendChild(node('div', 'ml-special', d.special.text));          // C2：特別な日
+    if (!(d.special && d.special.none)) main.appendChild(node('div', 'ml-dish' + (d.name ? '' : ' none'), d.name || T('ML_NO_DISH')));
     if (d.prep) main.appendChild(node('div', 'ml-sub', fill(T('ML_PREP'), { prep: d.prep })));
     var acts = node('div', 'ml-day-acts');
     if (safeUrl(d.url)) acts.appendChild(button('ml-mini', T('ML_RECIPE'), function () { openUrl(d.url); }));
     if (d.changeable) acts.appendChild(button('ml-mini change', T('ML_CHANGE'), function () { startSwap(b, d); }));
+    if (d.specialEditable) acts.appendChild(specialButton(d));
     if (acts.children.length) main.appendChild(acts);
     row.appendChild(main);
     return row;
@@ -329,6 +350,71 @@
     btns.appendChild(button('ghost', T('ML_BACK'), closeSheet));
     btns.appendChild(yes);
     openSheet([node('div', 'confirm-text', fill(T('ML_APPROVE_CONFIRM'), { label: b.label })), btns]);
+  }
+
+  // ---- 特別な日（C2） ----
+  function specialButton(d) {
+    return button('ml-mini', T(d.special ? 'ML_SPECIAL_EDIT' : 'ML_SPECIAL'), function () { openSpecial(d); });
+  }
+
+  /** 下から出る欄：種類（3つから）・内容・毎年 → 「特別な日」シートへ。もう特別な日なら「外す」も。 */
+  function openSpecial(d) {
+    var draft = specialDraft(d.special, state.menu && state.menu.specialKinds);
+    var kinds = node('div', 'ml-sp-kinds');
+    var help = node('div', 'ml-sp-help');
+    var HELP = { 'ごちそう': 'ML_SPECIAL_HELP_FEAST', '決まった料理': 'ML_SPECIAL_HELP_FIXED', '献立いらない': 'ML_SPECIAL_HELP_NONE' };
+    var content = node('input', 'ml-input');
+    content.type = 'text';
+    content.maxLength = 30;
+    content.placeholder = T('ML_SPECIAL_CONTENT');
+    content.value = draft.content;
+    var save = button('gold', T('ML_SPECIAL_SAVE'), function () { sendSpecial('liff_special_set', d, draft, save); });
+    function paint() {
+      Array.prototype.forEach.call(kinds.children, function (k) { k.setAttribute('aria-pressed', k.dataset.kind === draft.kind ? 'true' : 'false'); });
+      help.textContent = T(HELP[draft.kind] || '');
+      save.disabled = !specialReady(draft);
+    }
+    ((state.menu && state.menu.specialKinds) || ['ごちそう', '決まった料理', '献立いらない']).forEach(function (k) {
+      var b = button('ml-sort', k, function () { draft.kind = k; paint(); });
+      b.dataset.kind = k;
+      kinds.appendChild(b);
+    });
+    content.addEventListener('input', function () { draft.content = content.value; paint(); });
+    var year = node('label', 'ml-sp-year');
+    var box = node('input');
+    box.type = 'checkbox';
+    box.checked = draft.yearly;
+    box.addEventListener('change', function () { draft.yearly = box.checked; });
+    year.appendChild(box);
+    year.appendChild(node('span', '', T('ML_SPECIAL_YEARLY')));
+    var btns = node('div', 'confirm-buttons');
+    btns.appendChild(button('ghost', T('ML_BACK'), closeSheet));
+    btns.appendChild(save);
+    var parts = [node('div', 'confirm-text', fill(T('ML_SPECIAL_TITLE'), { day: d.label })), node('div', 'ml-sub', T('ML_SPECIAL_KIND')),
+                 kinds, help, content, year, btns];
+    if (d.special) {
+      var del = button('link', T('ML_SPECIAL_REMOVE'), function () { sendSpecial('liff_special_del', d, null, del); });
+      parts.push(del);
+    }
+    paint();
+    openSheet(parts);
+  }
+
+  function sendSpecial(action, d, draft, btn) {
+    if (state.busy) return;
+    if (draft && !specialReady(draft)) return;
+    state.busy = true;
+    btn.setAttribute('aria-busy', 'true');
+    var body = { action: action, d: d.date };
+    if (draft) { body.kind = draft.kind; body.content = String(draft.content || '').trim(); body.yearly = !!draft.yearly; }
+    call(body).then(function (r) {
+      state.busy = false;
+      closeSheet();
+      if (!r || !r.ok) { flash(failText(r), true); return; }
+      state.menu = null;
+      flash(r.message);
+      loadMenu();
+    }).catch(function (e) { closeSheet(); screenError(e); });
   }
 
   // ---- 変更（差し替えを選ぶ） ----

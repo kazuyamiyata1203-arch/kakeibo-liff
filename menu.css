@@ -69,6 +69,13 @@ html[data-view="stock"] .app { display: none !important; }
 }
 .ml-mini.change { color: var(--gold-light); border-color: var(--gold); }
 .ml-approve { min-height: 46px; }
+/* C2：特別な日 */
+.ml-chip.special { color: #141416; background: #e6cf8e; }
+.ml-special { font-size: 13px; font-weight: 700; color: var(--gold-light); overflow-wrap: anywhere; }
+.ml-sp-kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ml-sp-help { font-size: 12px; color: var(--text-dim); min-height: 1.5em; }
+.ml-sp-year { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+.ml-sp-year input { width: 20px; height: 20px; accent-color: #c9a961; }
 
 .ml-thu { border: 1px dashed rgba(201, 169, 97, 0.45); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .ml-thu-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
