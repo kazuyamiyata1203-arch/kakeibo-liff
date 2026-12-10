@@ -52,8 +52,46 @@
     return it.at || it.by ? fill(texts.ML_STOCK_BY, { day: it.at || '', who: it.by || '' }).trim() : '';
   }
 
+  // 失敗したときの文（GAS につながる前でも出せるよう、画面側に持つ）。原因ごとに分け、最後に［合図］を付ける
+  var FAIL_TEXT = {
+    network: 'あら、つながりませんでしたわ。\n電波の良いところで開き直してくださいな',
+    bad_reply: 'GAS からのお返事を読めませんでしたわ。\n電波ではなく、GAS の受け口の不具合ですの',
+    auth: 'ご本人の確認ができませんでしたわ。\nLINE のトークから開き直してくださいな',
+    internal: 'GAS の中でエラーが起きましたわ。\n少し待って開き直してくださいな（実行ログに残してあります）',
+    screen: '画面の中でエラーが起きましたわ。\n開き直してくださいな',
+    other: 'うまくいきませんでしたわ。もう一度どうぞ',
+  };
+  /** GAS の答え（call の結果）の失敗の種類：network（届かない）・bad_reply（答えが読めない）・not_ready（準備中）・
+   *  auth（本人を確かめられない・登録がない・期限切れ・その人はできない）・internal（GAS の中のエラー）・other（入力の誤りなど）。成功なら ''。 */
+  function failKind(r) {
+    if (r && r.ok) return '';
+    var e = r && r.error;
+    if (e === 'network' || e === 'bad_reply' || e === 'not_ready') return e;
+    if (['auth', 'expired', 'unregistered', 'not_allowed'].indexOf(e) >= 0) return 'auth';
+    if (e === 'failed') return 'internal';
+    return r ? 'other' : 'bad_reply';
+  }
+  /** 失敗の文：準備中・権限・入力の誤りは GAS の文（なければ画面の文）、つながらない・読めない・中のエラーは画面の文。［合図］つき。 */
+  function failText(r) {
+    var kind = failKind(r);
+    var code = r && r.error ? String(r.error).slice(0, 20) : 'bad_reply';
+    var useGas = kind === 'not_ready' || kind === 'auth' || kind === 'other';
+    var text = (useGas && r && typeof r.message === 'string' && r.message) || FAIL_TEXT[kind] || FAIL_TEXT.other;
+    return kind === 'not_ready' ? text : text + '\n［' + code + (r && r.status ? ' ' + r.status : '') + '］';
+  }
+  /** fetch の答えを、必ず { ok, … } の形にする（届かない → network、JSON でない・形が違う → bad_reply）。 */
+  function readReply(res, text) {
+    var j = null;
+    try { j = JSON.parse(text); } catch (e) { j = null; }
+    if (!j || typeof j !== 'object' || Array.isArray(j) || typeof j.ok !== 'boolean') {
+      return { ok: false, error: 'bad_reply', status: res && res.status ? res.status : 0 };
+    }
+    return j;
+  }
+
   var logic = { VIEWS: VIEWS, fill: fill, md: md, photoKind: photoKind, safeUrl: safeUrl, stateClass: stateClass,
-                recipeMeta: recipeMeta, appendPage: appendPage, stockBy: stockBy };
+                recipeMeta: recipeMeta, appendPage: appendPage, stockBy: stockBy,
+                failKind: failKind, failText: failText, readReply: readReply, FAIL_TEXT: FAIL_TEXT };
   if (typeof module !== 'undefined' && module.exports) { module.exports = logic; return; }
   if (VIEWS.indexOf(root.KAKEIBO_VIEW) < 0) return;   // テンキー・カレンダーのときは何もしない
 
@@ -61,7 +99,7 @@
   var config = root.KAKEIBO_LIFF_CONFIG || {};
   var EARLY = {
     NO_CONFIG: '準備中ですわ\n（config.js に LIFF ID と送り先をお書きになって）',
-    CONNECT: 'あら、つながりませんでしたわ。\n電波の良いところで開き直してくださいな',
+    LIFF_INIT: 'LINE の画面を始められませんでしたわ。\nLINE のトークから開き直してくださいな',
   };
   var $ = function (id) { return document.getElementById(id); };
   var el = { root: $('ml'), fr: $('mlFr'), jp: $('mlJp'), tabs: $('mlTabs'), bubble: $('mlBubble'), body: $('mlBody'),
@@ -88,11 +126,19 @@
   }
   function flash(text, isError) { state.flash = text; state.flashError = !!isError; say(text, isError); }
 
+  /** GAS に頼む。答えは必ず { ok, … }（届かない＝error: 'network'、読めない＝'bad_reply'）。失敗で止まらない（reject しない）。 */
   function call(body) {
     body.idToken = liff.getIDToken();
     // 見出し（Content-Type）を付けない「単純な送信」（テンキー・カレンダーと同じ）
     return fetch(config.gasUrl, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' })
-      .then(function (res) { return res.json(); });
+      .then(function (res) {
+        return res.text().then(function (t) { return readReply(res, t); }, function () { return readReply(res, ''); });
+      }, function () { return { ok: false, error: 'network' }; });
+  }
+  /** 画面の中のエラー（描くときの不具合）。電波のせいにしない。 */
+  function screenError(e) {
+    state.busy = false;
+    flash(FAIL_TEXT.screen + '\n［' + String((e && e.message) || e || '').slice(0, 60) + '］', true);
   }
 
   function node(tag, cls, text) {
@@ -195,8 +241,10 @@
   }
 
   function failed(r) {
-    if (r && r.error === 'not_ready') { notReady(r.message); return; }
-    flash((r && r.message) || T('LIFF_FAILED') || EARLY.CONNECT, true);
+    if (failKind(r) === 'not_ready') { notReady(r.message); return; }
+    var note = el.body.querySelector('.ml-note');                 // 読み込み中の「…」だけ消す（出ている一覧は残す）
+    if (note && el.body.children.length === 1) el.body.textContent = '';
+    flash(failText(r), true);
   }
   function notReady(message) {
     el.tabs.hidden = true;
@@ -214,7 +262,7 @@
       state.texts = r.texts || state.texts;
       state.menu = r;
       renderMenu();
-    }).catch(function () { flash(T('LIFF_FAILED') || EARLY.CONNECT, true); });
+    }).catch(screenError);
   }
 
   function renderMenu() {
@@ -273,9 +321,9 @@
         state.busy = false;
         closeSheet();
         state.menu = null;
-        flash((r && r.message) || T('LIFF_FAILED'), !(r && (r.ok || r.error === 'already')));
+        flash(r && (r.ok || r.error === 'already') ? r.message : failText(r), !(r && (r.ok || r.error === 'already')));
         loadMenu();
-      }).catch(function () { state.busy = false; closeSheet(); flash(T('LIFF_FAILED'), true); });
+      }).catch(function (e) { closeSheet(); screenError(e); });
     });
     var btns = node('div', 'confirm-buttons');
     btns.appendChild(button('ghost', T('ML_BACK'), closeSheet));
@@ -319,7 +367,7 @@
     if (dish) body.dish = { id: dish.id, name: dish.name };
     call(body).then(function (r) {
       state.busy = false;
-      if (!r || !r.ok) { closeSheet(); flash((r && r.message) || T('LIFF_FAILED'), true); return; }
+      if (!r || !r.ok) { closeSheet(); flash(failText(r), true); return; }
       state.swap = null;
       state.menu = null;
       state.view = 'menu';
@@ -328,7 +376,7 @@
       renderHead();
       flash(r.message);
       loadMenu();
-    }).catch(function () { state.busy = false; flash(T('LIFF_FAILED'), true); });
+    }).catch(screenError);
   }
 
   // ---- レシピ帳 ----
@@ -347,7 +395,7 @@
       rc.total = r.total;
       rc.loaded = true;
       renderRecipes();
-    }).catch(function () { rc.loading = false; flash(T('LIFF_FAILED') || EARLY.CONNECT, true); });
+    }).catch(function (e) { rc.loading = false; screenError(e); });
   }
 
   var searchTimer = null;
@@ -432,8 +480,8 @@
     call({ action: 'liff_recipe_want', id: r.id, name: r.name }).then(function (res) {
       state.busy = false;
       closeSheet();
-      flash((res && res.message) || T('LIFF_FAILED'), !(res && res.ok));
-    }).catch(function () { state.busy = false; closeSheet(); flash(T('LIFF_FAILED'), true); });
+      flash(res && res.ok ? res.message : failText(res), !(res && res.ok));
+    }).catch(function (e) { closeSheet(); screenError(e); });
   }
 
   // ---- 在庫 ----
@@ -444,7 +492,7 @@
       state.texts = r.texts || state.texts;
       state.stock = r;
       renderStock();
-    }).catch(function () { flash(T('LIFF_FAILED') || EARLY.CONNECT, true); });
+    }).catch(screenError);
   }
 
   function renderStock() {
@@ -482,12 +530,12 @@
     state.busy = true;
     call({ action: 'liff_stock_set', row: it.row, name: it.name, state: st }).then(function (r) {
       state.busy = false;
-      if (!r || !r.ok) { flash((r && r.message) || T('LIFF_FAILED'), true); return; }
+      if (!r || !r.ok) { flash(failText(r), true); return; }
       it.state = r.item.state; it.by = r.item.by; it.at = r.item.at;
       state.flash = r.message;
       renderStock();
       say(r.message);
-    }).catch(function () { state.busy = false; flash(T('LIFF_FAILED'), true); });
+    }).catch(screenError);
   }
 
   function stockAdd() {
@@ -518,11 +566,11 @@
       call({ action: 'liff_stock_add', category: category, name: name.value.trim() }).then(function (r) {
         state.busy = false;
         add.setAttribute('aria-busy', 'false');
-        if (!r || !r.ok) { flash((r && r.message) || T('LIFF_FAILED'), true); return; }
+        if (!r || !r.ok) { flash(failText(r), true); return; }
         state.stock = null;
         state.flash = r.message;
         loadStock().then(function () { say(r.message); });
-      }).catch(function () { state.busy = false; flash(T('LIFF_FAILED'), true); });
+      }).catch(screenError);
     });
     [cat, newCat, name, add].forEach(function (n) { box.appendChild(n); });
     return box;
@@ -542,5 +590,5 @@
       if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
       show();
     })
-    .catch(function () { say(EARLY.CONNECT, true); });
+    .catch(function (e) { say(EARLY.LIFF_INIT + '\n［liff_init ' + String((e && (e.code || e.message)) || '').slice(0, 40) + '］', true); });
 })(this);
