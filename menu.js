@@ -100,7 +100,25 @@
     return !!draft && !!draft.kind && (draft.kind !== '決まった料理' || !!String(draft.content || '').trim());
   }
 
+  /** D：献立の一覧のいちばん上（次のライフ・締め切り・注文の状態・受け取り）の行。summary がなければ []。 */
+  function summaryLines(texts, s) {
+    if (!s) return [];
+    var out = [fill(texts.ML_LO_NEXT, { day: s.label, range: s.range, n: s.days }),
+               s.passed ? fill(texts.ML_LO_DUE_PASSED, { due: s.due }) : fill(texts.ML_LO_DUE, { due: s.due, h: s.hoursLeft }),
+               fill(texts.ML_LO_STATE, { state: s.state })];
+    if (s.slot) out.push(fill(texts.ML_LO_SLOT, { slot: s.slot }));
+    return out;
+  }
+  /** D：各日の食事予定の文（「朝4・昼3・晩4人」「パパの昼：家／お姉ちゃんの昼：給食」「給食：カレー」）。meals がなければ []。 */
+  function mealsLines(texts, m) {
+    if (!m) return [];
+    var out = [fill(texts.ML_MEALS, m), fill(texts.ML_MEALS_LUNCH, m)];
+    if (m.kyu) out.push(fill(texts.ML_MEAL_KYU, { name: m.kyu }));
+    return out;
+  }
+
   var logic = { VIEWS: VIEWS, fill: fill, md: md, photoKind: photoKind, safeUrl: safeUrl, stateClass: stateClass,
+                summaryLines: summaryLines, mealsLines: mealsLines,
                 recipeMeta: recipeMeta, appendPage: appendPage, stockBy: stockBy, specialDraft: specialDraft, specialReady: specialReady,
                 failKind: failKind, failText: failText, readReply: readReply, FAIL_TEXT: FAIL_TEXT };
   if (typeof module !== 'undefined' && module.exports) { module.exports = logic; return; }
@@ -280,6 +298,12 @@
     var r = state.menu;
     el.body.textContent = '';
     if (!state.flash) say(r.blocks.some(function (b) { return b.days && b.days.some(function (d) { return d.name; }); }) ? T('ML_MENU_OPEN') : T('ML_MENU_EMPTY'));
+    var sum = summaryLines(state.texts, r.summary);                // D：次のライフ・食事予定の締め切り・注文の状態
+    if (sum.length) {
+      var top = node('section', 'ml-lo' + (r.summary.passed ? ' passed' : ''));
+      sum.forEach(function (s, i) { top.appendChild(node('div', i ? 'ml-lo-line' : 'ml-lo-head', s)); });
+      el.body.appendChild(top);
+    }
     r.blocks.forEach(function (b) {
       if (b.type === 'thursday') {
         var th = node('section', 'ml-thu');
@@ -291,6 +315,7 @@
         th.appendChild(head);
         if (b.special) th.appendChild(node('div', 'ml-special', b.special.text));
         th.appendChild(node('div', 'ml-sub', T('ML_THURSDAY_NOTE')));
+        mealsLines(state.texts, b.meals).forEach(function (s) { th.appendChild(node('div', 'ml-meals', s)); });
         if (b.specialEditable) {
           var ta = node('div', 'ml-day-acts');
           ta.appendChild(specialButton(b));
@@ -324,6 +349,7 @@
     if (d.special) main.appendChild(node('div', 'ml-special', d.special.text));          // C2：特別な日
     if (!(d.special && d.special.none)) main.appendChild(node('div', 'ml-dish' + (d.name ? '' : ' none'), d.name || T('ML_NO_DISH')));
     if (d.prep) main.appendChild(node('div', 'ml-sub', fill(T('ML_PREP'), { prep: d.prep })));
+    mealsLines(state.texts, d.meals).forEach(function (s) { main.appendChild(node('div', 'ml-meals', s)); });   // D：食事予定
     var acts = node('div', 'ml-day-acts');
     if (safeUrl(d.url)) acts.appendChild(button('ml-mini', T('ML_RECIPE'), function () { openUrl(d.url); }));
     if (d.changeable) acts.appendChild(button('ml-mini change', T('ML_CHANGE'), function () { startSwap(b, d); }));

@@ -77,6 +77,13 @@ html[data-view="stock"] .app { display: none !important; }
 .ml-sp-year { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
 .ml-sp-year input { width: 20px; height: 20px; accent-color: #c9a961; }
 
+/* D：ライフだけの期間（一覧のいちばん上）・各日の食事予定 */
+.ml-lo { border: 1px solid var(--gold); background: rgba(201, 169, 97, 0.1); padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; }
+.ml-lo-head { font-size: 14px; font-weight: 700; color: var(--gold-light); letter-spacing: 0.5px; overflow-wrap: anywhere; }
+.ml-lo-line { font-size: 12.5px; color: var(--text-sub); overflow-wrap: anywhere; }
+.ml-lo.passed .ml-lo-line:nth-child(2) { color: #e2a9b4; }
+.ml-meals { font-size: 11.5px; color: var(--text-dim); overflow-wrap: anywhere; }
+
 .ml-thu { border: 1px dashed rgba(201, 169, 97, 0.45); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .ml-thu-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .ml-thu-name { font-size: 14px; font-weight: 700; color: #8fd3d0; letter-spacing: 1px; }

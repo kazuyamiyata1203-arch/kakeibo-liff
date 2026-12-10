@@ -120,9 +120,12 @@
     return count ? fill(texts.CAL_DAY_SOME, { month: p.m, day: p.d, count: count }) : texts.CAL_DAY_NONE;
   }
 
+  /** 食事予定（D）の欄で目立たせる値（いつもと違いそうな値：いらない・お弁当・外）。 */
+  function mealDiff(v) { return ['いらない', 'お弁当', '外'].indexOf(v) >= 0; }
+
   var logic = { CAL_MEDIA: CAL_MEDIA, addDays: addDays, shiftMonth: shiftMonth, md: md, mdDow: mdDow, timeLabel: timeLabel,
                 toTime: toTime, sortEvents: sortEvents, filterTab: filterTab, monthCells: monthCells, listHead: listHead,
-                bubbleFor: bubbleFor, fill: fill, formFor: formFor };
+                bubbleFor: bubbleFor, fill: fill, formFor: formFor, mealDiff: mealDiff };
   if (typeof module !== 'undefined' && module.exports) { module.exports = logic; return; }
   if (root.KAKEIBO_VIEW !== 'calendar') return;   // テンキーのときは何もしない
 
@@ -147,6 +150,7 @@
     texts: null, today: '', y: 0, m: 0, sel: '', tab: 'cal', events: {}, defaultWho: '奥様', who: WHO_ORDER,
     garbage: {},  // ごみの日（16）。{ "yyyy-MM-dd": ["プラ", …] }。見た月の分を GAS から受け取って足していく
     bento: {}, bentoOn: false, bentoEdit: false, bentoTexts: {},   // パパのお弁当（B）。GAS が渡したときだけ bentoOn
+    meals: {}, mealChoices: null, mealTexts: {},   // 食事予定（D）。{ "yyyy-MM-dd": { p: { 人: [朝, 昼, 晩] }, late, kyu, past } }。GAS が渡したときだけ
     flash: '', flashError: false, confirming: null, confirmStep: '', busy: false,
     form: null,   // { editId（直すときの予定の ID。書くときは ''）, date, title, hh, mm, who, requestId }（formFor）
   };
@@ -209,6 +213,11 @@
       state.bentoOn = true;
       Object.keys(state.bento).forEach(function (d) { if (d.indexOf(month) === 0 || d >= state.today) delete state.bento[d]; });
       Object.keys(r.bento).forEach(function (d) { if (r.bento[d]) state.bento[d] = true; });
+    }
+    if (r.meals) {   // 食事予定（D）：届いた日の分を置き換える
+      Object.keys(r.meals).forEach(function (d) { state.meals[d] = r.meals[d]; });
+      state.mealChoices = r.mealChoices || state.mealChoices;
+      state.mealTexts = r.mealTexts || state.mealTexts;
     }
   }
 
@@ -306,7 +315,8 @@
       });
       el.items.appendChild(gr);
     }
-    if (state.tab === 'cal' && state.bentoOn && (state.bento[state.sel] || state.bentoEdit)) el.items.appendChild(bentoRow());
+    if (state.tab === 'cal' && state.mealChoices && state.meals[state.sel]) el.items.appendChild(mealBox());   // D：食事予定の欄
+    else if (state.tab === 'cal' && state.bentoOn && (state.bento[state.sel] || state.bentoEdit)) el.items.appendChild(bentoRow());
     if (!items.length) {
       var none = document.createElement('div');
       none.className = 'cal-empty';
@@ -369,6 +379,74 @@
       row.appendChild(b);
     }
     return row;
+  }
+
+  /** 選んだ日の食事予定（D）：4人の朝・昼・晩を選ぶ欄（ママもパパも直せる）。締め切りを過ぎた日・給食の日は一言。 */
+  function mealBox() {
+    var day = state.meals[state.sel];
+    var ch = state.mealChoices;
+    var T = state.mealTexts;
+    var box = document.createElement('div');
+    box.className = 'cal-meal';
+    var title = document.createElement('div');
+    title.className = 'cal-meal-title';
+    title.textContent = T.ML_MEAL_TITLE || '食事予定';
+    box.appendChild(title);
+    if (day.kyu) box.appendChild(mealNote(fill(T.ML_MEAL_KYU || '給食：{name}', { name: day.kyu }), false));
+    if (day.late && !day.past) box.appendChild(mealNote(T.ML_MEAL_LATE, true));
+    var grid = document.createElement('div');
+    grid.className = 'cal-meal-grid';
+    grid.appendChild(document.createElement('span'));
+    ch.meals.forEach(function (m) {
+      var h = document.createElement('span');
+      h.className = 'cal-meal-head';
+      h.textContent = m;
+      grid.appendChild(h);
+    });
+    ch.people.forEach(function (person) {
+      var who = document.createElement('span');
+      who.className = 'cal-meal-who';
+      who.textContent = person;
+      grid.appendChild(who);
+      ch.meals.forEach(function (meal, i) {
+        var sel = document.createElement('select');
+        var cur = (day.p[person] || [])[i] || '';
+        sel.className = 'cal-meal-sel' + (mealDiff(cur) ? ' diff' : '');
+        sel.setAttribute('aria-label', person + 'の' + meal);
+        sel.disabled = !!day.past;
+        (i === 1 ? ch.lunch[person] : ch.yesNo).forEach(function (v) {
+          var o = document.createElement('option');
+          o.value = v;
+          o.textContent = v;
+          if (v === cur) o.selected = true;
+          sel.appendChild(o);
+        });
+        sel.addEventListener('change', function () { setMeal(state.sel, person, meal, sel.value, sel); });
+        grid.appendChild(sel);
+      });
+    });
+    box.appendChild(grid);
+    return box;
+  }
+  function mealNote(text, late) {
+    var n = document.createElement('div');
+    n.className = 'cal-meal-note' + (late ? ' late' : '');
+    n.textContent = text || '';
+    return n;
+  }
+  function setMeal(date, person, meal, value, sel) {
+    if (state.busy) { render(); return; }
+    state.busy = true;
+    sel.setAttribute('aria-busy', 'true');
+    call({ action: 'liff_meal_set', date: date, person: person, meal: meal, value: value })
+      .then(function (r) {
+        state.busy = false;
+        if (!r || !r.ok) { flash((r && r.message) || state.texts.LIFF_FAILED, true); return; }
+        if (r.day) state.meals[date] = r.day;
+        if (person === 'パパ' && meal === '昼') { if (value === 'お弁当') state.bento[date] = true; else delete state.bento[date]; }
+        flash(r.message);
+      })
+      .catch(function () { state.busy = false; flash(state.texts.LIFF_FAILED, true); });
   }
 
   function toggleBento(date, on, btn) {
