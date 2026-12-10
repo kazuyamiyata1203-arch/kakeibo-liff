@@ -222,3 +222,18 @@ html[data-view="calendar"] .breathe { display: none !important; }
   position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: none; padding: 0; margin: 0;
   font-size: 16px; color: transparent; background: transparent;
 }
+
+/* ---- B：パパのお弁当の日の印（小さなだいだい色の四角）と、選んだ日の付け外し ---- */
+.cal-bento { width: 6px; height: 6px; background: #f0b27a; border-radius: 1px; display: inline-block; }
+.cal-legend .cal-bento { width: 7px; height: 7px; border-radius: 1px; }
+.cal-bento-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 2px;
+  border-bottom: 1px solid rgba(201, 169, 97, 0.2);
+}
+.cal-bento-label { display: flex; align-items: center; gap: 6px; font-size: 12px; letter-spacing: 1px; color: var(--text-dim); }
+.cal-bento-label.on { color: #f0b27a; font-weight: 700; }
+.cal-bento-toggle {
+  min-height: 32px; padding: 0 12px; border-radius: 12px; font-size: 12px; font-weight: 700; letter-spacing: 1px;
+  background: transparent; color: var(--gold-light); border: 1px solid var(--gold); white-space: nowrap;
+}
+.cal-bento-toggle[aria-pressed="true"] { color: var(--text-sub); border-color: rgba(201, 169, 97, 0.45); }

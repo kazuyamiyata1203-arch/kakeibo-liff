@@ -1,0 +1,545 @@
+/**
+ * 献立の画面（B）。?view=menu（献立の一覧）・?view=recipes（リクエスト・レシピ帳）・?view=stock（在庫）のときだけ動く。
+ * データとセリフは GAS（menu_liff.gs・messages.gs の ML_…）から受け取る。このファイルには献立・在庫の中身を書かない。
+ * ・ユーザーIDは送らない。テンキーと同じく LIFF の IDトークンを送り、GAS が確かめる（登録した2人だけ）
+ * ・献立サポートが「使わない」（「パパだけ」のときのママ）は、GAS が「準備中ですわ」だけを返す
+ * ・わが家の写真は、写真の番号を GAS に送って中身（base64）を受け取り、data: の形で出す（公開の URL は使わない）。
+ *   外部の写真（レシピのページの写真）は、GAS が渡したときだけ出す
+ * ・献立の一覧の「変更」→ レシピ帳が「差し替えを選ぶ」状態になる → 料理を選ぶか、理由だけ書いて Muse にお願いする
+ * ・前半は計算だけ（テストで確かめる）、後半が画面の操作
+ */
+(function (root) {
+  'use strict';
+
+  var VIEWS = ['menu', 'recipes', 'stock'];
+  var TITLES = { menu: ['Menu', '献立'], recipes: ['Recettes', 'レシピ帳'], stock: ['Réserve', '在庫'] };
+  var STATE_CLASS = { '十分': 'ok', '残りわずか': 'low', '切れた': 'out' };
+  var PAGE = 20;   // レシピ帳を1回に読み込む件数
+
+  // ---- 計算だけ ----
+  function fill(text, vars) {
+    return String(text || '').replace(/\{(\w+)\}/g, function (all, k) {
+      return vars && vars[k] !== undefined ? String(vars[k]) : all;
+    });
+  }
+  /** "2026-12-15" → "12/15" */
+  function md(s) { var m = String(s || '').match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? Number(m[1]) + '/' + Number(m[2]) : ''; }
+  /** 写真の出し方：{ home: ID } → 'home'、{ ext: URL } → 'ext'、なし → ''。https でない外部の写真は出さない。 */
+  function photoKind(p) {
+    if (p && typeof p.home === 'string' && /^[A-Za-z0-9_-]{10,200}$/.test(p.home)) return 'home';
+    if (p && typeof p.ext === 'string' && /^https:\/\//.test(p.ext)) return 'ext';
+    return '';
+  }
+  /** 開いてよいリンクか（http・https だけ）。 */
+  function safeUrl(u) { return /^https?:\/\//.test(String(u || '')) ? String(u) : ''; }
+  /** 在庫の状態の色の名前（十分＝ok・残りわずか＝low・切れた＝out）。 */
+  function stateClass(s) { return STATE_CLASS[s] || ''; }
+  /** レシピのカードの小さな文字：○の回数・出た回数（0 のものは出さない）。 */
+  function recipeMeta(texts, r) {
+    var out = [];
+    if (r.good) out.push(fill(texts.ML_GOOD, { n: r.good }));
+    if (r.count) out.push(fill(texts.ML_COUNT, { n: r.count }));
+    return out.join('・');
+  }
+  /** レシピ帳の続きを足す（同じ行は二重にしない）。 */
+  function appendPage(list, items) {
+    var seen = {};
+    list.forEach(function (x) { seen[x.id] = true; });
+    return list.concat((items || []).filter(function (x) { return !seen[x.id]; }));
+  }
+  /** 在庫の画面の「更新した人・日時」の小さな文字。 */
+  function stockBy(texts, it) {
+    return it.at || it.by ? fill(texts.ML_STOCK_BY, { day: it.at || '', who: it.by || '' }).trim() : '';
+  }
+
+  var logic = { VIEWS: VIEWS, fill: fill, md: md, photoKind: photoKind, safeUrl: safeUrl, stateClass: stateClass,
+                recipeMeta: recipeMeta, appendPage: appendPage, stockBy: stockBy };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = logic; return; }
+  if (VIEWS.indexOf(root.KAKEIBO_VIEW) < 0) return;   // テンキー・カレンダーのときは何もしない
+
+  // ---- 画面 ----
+  var config = root.KAKEIBO_LIFF_CONFIG || {};
+  var EARLY = {
+    NO_CONFIG: '準備中ですわ\n（config.js に LIFF ID と送り先をお書きになって）',
+    CONNECT: 'あら、つながりませんでしたわ。\n電波の良いところで開き直してくださいな',
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var el = { root: $('ml'), fr: $('mlFr'), jp: $('mlJp'), tabs: $('mlTabs'), bubble: $('mlBubble'), body: $('mlBody'),
+             sheet: $('mlSheet'), sheetBody: $('mlSheetBody') };
+  var state = {
+    view: root.KAKEIBO_VIEW, texts: {}, busy: false,
+    menu: null,                                   // liff_menu_list の答え
+    recipes: { list: [], next: 0, sort: 'new', q: '', loaded: false, loading: false, total: 0 },
+    stock: null,                                  // liff_stock_list の答え
+    swap: null,                                   // 差し替えを選んでいるとき { p, d, label, reason }
+    photos: {},                                   // わが家の写真 { ID: data URL }
+    flash: '', flashError: false,
+  };
+
+  // 献立の画面だけを出す（テンキー・カレンダーの部分は menu.css が隠す）。テンキーの動画は止める
+  el.root.hidden = false;
+  var keypadVideo = $('video');
+  if (keypadVideo) { try { keypadVideo.pause(); keypadVideo.removeAttribute('src'); keypadVideo.load(); } catch (e) { /* なくてもよい */ } }
+
+  function T(k) { return state.texts[k] || ''; }
+  function say(text, isError) {
+    el.bubble.textContent = text || '…';
+    el.bubble.classList.toggle('error', !!isError);
+  }
+  function flash(text, isError) { state.flash = text; state.flashError = !!isError; say(text, isError); }
+
+  function call(body) {
+    body.idToken = liff.getIDToken();
+    // 見出し（Content-Type）を付けない「単純な送信」（テンキー・カレンダーと同じ）
+    return fetch(config.gasUrl, { method: 'POST', body: JSON.stringify(body), redirect: 'follow' })
+      .then(function (res) { return res.json(); });
+  }
+
+  function node(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null && text !== '') n.textContent = text;
+    return n;
+  }
+  function button(cls, text, onClick) {
+    var b = node('button', cls + ' k', text);
+    b.type = 'button';
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function openUrl(url) {
+    var u = safeUrl(url);
+    if (!u) return;
+    try { liff.openWindow({ url: u, external: false }); } catch (e) { root.location.href = u; }
+  }
+
+  // ---- 写真 ----
+  var photoQueue = [];
+  var photoRunning = 0;
+  /** 写真の枠を作る。わが家の写真は GAS に頼んで中身を受け取る（2枚ずつ）。写真がなければ「写真なし」の枠。 */
+  function photoBox(p, cls, full) {
+    var box = node('div', 'ml-photo ' + (cls || ''));
+    var kind = photoKind(p);
+    if (!kind) { box.classList.add('none'); box.appendChild(node('span', 'ml-photo-none', 'No photo')); return box; }
+    var img = node('img');
+    img.alt = '';
+    img.decoding = 'async';
+    img.addEventListener('error', function () { box.classList.add('none'); img.remove(); box.appendChild(node('span', 'ml-photo-none', 'No photo')); });
+    box.appendChild(img);
+    if (kind === 'ext') {
+      img.loading = 'lazy';
+      img.referrerPolicy = 'no-referrer';
+      img.src = p.ext;
+      return box;
+    }
+    var key = p.home + (full ? ':full' : '');
+    if (state.photos[key]) { img.src = state.photos[key]; return box; }
+    box.classList.add('loading');
+    photoQueue.push({ id: p.home, full: !!full, key: key, img: img, box: box });
+    pumpPhotos();
+    return box;
+  }
+  function pumpPhotos() {
+    while (photoRunning < 2 && photoQueue.length) {
+      (function (job) {
+        if (state.photos[job.key]) { job.img.src = state.photos[job.key]; job.box.classList.remove('loading'); return; }
+        photoRunning++;
+        call({ action: 'liff_menu_photo', id: job.id, size: job.full ? 'full' : 'thumb' })
+          .then(function (r) {
+            if (r && r.ok && /^image\//.test(r.mime) && r.data) {
+              state.photos[job.key] = 'data:' + r.mime + ';base64,' + r.data;
+              job.img.src = state.photos[job.key];
+            } else {
+              job.img.dispatchEvent(new Event('error'));
+            }
+          })
+          .catch(function () { job.img.dispatchEvent(new Event('error')); })
+          .then(function () { job.box.classList.remove('loading'); photoRunning--; pumpPhotos(); });
+      })(photoQueue.shift());
+    }
+  }
+
+  // ---- 共通：見出し・タブ・下から出る欄 ----
+  function renderHead() {
+    var t = TITLES[state.view];
+    el.fr.textContent = t[0];
+    el.jp.textContent = state.swap && state.view === 'recipes' ? T('ML_SWAP') : t[1];
+    Array.prototype.forEach.call(el.tabs.children, function (b) {
+      b.setAttribute('aria-selected', b.dataset.view === state.view ? 'true' : 'false');
+    });
+  }
+  function closeSheet() { el.sheet.hidden = true; el.sheetBody.textContent = ''; }
+  function openSheet(children) {
+    el.sheetBody.textContent = '';
+    children.forEach(function (c) { if (c) el.sheetBody.appendChild(c); });
+    el.sheet.hidden = false;
+    el.sheet.scrollTop = 0;
+  }
+
+  function go(view) {
+    if (VIEWS.indexOf(view) < 0) return;
+    if (view !== 'recipes') state.swap = null;
+    state.view = view;
+    state.flash = '';
+    closeSheet();
+    root.scrollTo(0, 0);
+    show();
+  }
+
+  function show() {
+    renderHead();
+    if (state.view === 'menu') return state.menu ? renderMenu() : loadMenu();
+    if (state.view === 'recipes') return state.recipes.loaded ? renderRecipes() : loadRecipes(true);
+    if (state.view === 'stock') return state.stock ? renderStock() : loadStock();
+  }
+
+  function failed(r) {
+    if (r && r.error === 'not_ready') { notReady(r.message); return; }
+    flash((r && r.message) || T('LIFF_FAILED') || EARLY.CONNECT, true);
+  }
+  function notReady(message) {
+    el.tabs.hidden = true;
+    el.body.textContent = '';
+    closeSheet();
+    say(message || '準備中ですわ');
+  }
+  function loadingNote() { el.body.textContent = ''; el.body.appendChild(node('div', 'ml-note', '…')); }
+
+  // ---- 献立の一覧 ----
+  function loadMenu() {
+    loadingNote();
+    return call({ action: 'liff_menu_list' }).then(function (r) {
+      if (!r || !r.ok) return failed(r);
+      state.texts = r.texts || state.texts;
+      state.menu = r;
+      renderMenu();
+    }).catch(function () { flash(T('LIFF_FAILED') || EARLY.CONNECT, true); });
+  }
+
+  function renderMenu() {
+    var r = state.menu;
+    el.body.textContent = '';
+    if (!state.flash) say(r.blocks.some(function (b) { return b.days && b.days.some(function (d) { return d.name; }); }) ? T('ML_MENU_OPEN') : T('ML_MENU_EMPTY'));
+    r.blocks.forEach(function (b) {
+      if (b.type === 'thursday') {
+        var th = node('section', 'ml-thu');
+        var head = node('div', 'ml-thu-head');
+        head.appendChild(node('span', 'ml-date', b.label));
+        head.appendChild(node('span', 'ml-thu-name', T('ML_THURSDAY')));
+        if (b.bento) head.appendChild(node('span', 'ml-chip bento', T('ML_BENTO_DAY')));
+        th.appendChild(head);
+        th.appendChild(node('div', 'ml-sub', T('ML_THURSDAY_NOTE')));
+        el.body.appendChild(th);
+        return;
+      }
+      var box = node('section', 'ml-period');
+      var h = node('div', 'ml-period-head');
+      h.appendChild(node('div', 'ml-period-title', b.label));
+      h.appendChild(node('span', 'ml-status st-' + b.status, b.statusLabel));
+      box.appendChild(h);
+      b.days.forEach(function (d) { box.appendChild(dayRow(b, d)); });
+      if (b.canApprove) box.appendChild(button('gold ml-approve shine', T('ML_APPROVE'), function () { askApprove(b); }));
+      el.body.appendChild(box);
+    });
+  }
+
+  function dayRow(b, d) {
+    var row = node('div', 'ml-day');
+    row.appendChild(photoBox(d.name ? d.photo : null, 'small'));
+    var main = node('div', 'ml-day-main');
+    var top = node('div', 'ml-day-top');
+    top.appendChild(node('span', 'ml-date', d.label));
+    if (d.bento) top.appendChild(node('span', 'ml-chip bento', T('ML_BENTO_DAY')));
+    if (d.dup) top.appendChild(node('span', 'ml-chip dup', d.dup));
+    main.appendChild(top);
+    main.appendChild(node('div', 'ml-dish' + (d.name ? '' : ' none'), d.name || T('ML_NO_DISH')));
+    if (d.prep) main.appendChild(node('div', 'ml-sub', fill(T('ML_PREP'), { prep: d.prep })));
+    var acts = node('div', 'ml-day-acts');
+    if (safeUrl(d.url)) acts.appendChild(button('ml-mini', T('ML_RECIPE'), function () { openUrl(d.url); }));
+    if (d.changeable) acts.appendChild(button('ml-mini change', T('ML_CHANGE'), function () { startSwap(b, d); }));
+    if (acts.children.length) main.appendChild(acts);
+    row.appendChild(main);
+    return row;
+  }
+
+  function askApprove(b) {
+    var yes = button('gold', T('ML_APPROVE'), function () {
+      if (state.busy) return;
+      state.busy = true;
+      yes.setAttribute('aria-busy', 'true');
+      call({ action: 'liff_menu_approve', p: b.key }).then(function (r) {
+        state.busy = false;
+        closeSheet();
+        state.menu = null;
+        flash((r && r.message) || T('LIFF_FAILED'), !(r && (r.ok || r.error === 'already')));
+        loadMenu();
+      }).catch(function () { state.busy = false; closeSheet(); flash(T('LIFF_FAILED'), true); });
+    });
+    var btns = node('div', 'confirm-buttons');
+    btns.appendChild(button('ghost', T('ML_BACK'), closeSheet));
+    btns.appendChild(yes);
+    openSheet([node('div', 'confirm-text', fill(T('ML_APPROVE_CONFIRM'), { label: b.label })), btns]);
+  }
+
+  // ---- 変更（差し替えを選ぶ） ----
+  function startSwap(b, d) {
+    state.swap = { p: b.key, d: d.date, label: d.label, reason: '' };
+    state.view = 'recipes';
+    state.flash = '';
+    closeSheet();
+    root.scrollTo(0, 0);
+    show();
+  }
+
+  function swapBar() {
+    var s = state.swap;
+    var bar = node('div', 'ml-swap');
+    bar.appendChild(node('div', 'ml-swap-text', s.label));
+    var reason = node('textarea', 'ml-input ml-reason');
+    reason.maxLength = 200;
+    reason.rows = 2;
+    reason.placeholder = T('ML_CHANGE_REASON');
+    reason.value = s.reason;
+    reason.addEventListener('input', function () { s.reason = reason.value; });
+    bar.appendChild(reason);
+    var btns = node('div', 'confirm-buttons');
+    btns.appendChild(button('ghost', T('ML_BACK'), function () { go('menu'); }));
+    btns.appendChild(button('gold', T('ML_CHANGE_SEND'), function () { sendSwap(null); }));
+    bar.appendChild(btns);
+    return bar;
+  }
+
+  function sendSwap(dish) {
+    var s = state.swap;
+    if (!s || state.busy) return;
+    state.busy = true;
+    var body = { action: 'liff_menu_change', p: s.p, d: s.d, reason: s.reason || '' };
+    if (dish) body.dish = { id: dish.id, name: dish.name };
+    call(body).then(function (r) {
+      state.busy = false;
+      if (!r || !r.ok) { closeSheet(); flash((r && r.message) || T('LIFF_FAILED'), true); return; }
+      state.swap = null;
+      state.menu = null;
+      state.view = 'menu';
+      closeSheet();
+      root.scrollTo(0, 0);
+      renderHead();
+      flash(r.message);
+      loadMenu();
+    }).catch(function () { state.busy = false; flash(T('LIFF_FAILED'), true); });
+  }
+
+  // ---- レシピ帳 ----
+  function loadRecipes(reset) {
+    var rc = state.recipes;
+    if (rc.loading) return;
+    if (reset) { rc.list = []; rc.next = 0; rc.loaded = false; if (!el.body.querySelector('.ml-recipes')) loadingNote(); }
+    if (rc.next === null) return;
+    rc.loading = true;
+    return call({ action: 'liff_recipes', sort: rc.sort, q: rc.q, offset: rc.next, limit: PAGE }).then(function (r) {
+      rc.loading = false;
+      if (!r || !r.ok) return failed(r);
+      if (r.texts) state.texts = r.texts;
+      rc.list = appendPage(rc.list, r.items);
+      rc.next = r.next;
+      rc.total = r.total;
+      rc.loaded = true;
+      renderRecipes();
+    }).catch(function () { rc.loading = false; flash(T('LIFF_FAILED') || EARLY.CONNECT, true); });
+  }
+
+  var searchTimer = null;
+  var observer = null;
+  function renderRecipes() {
+    var rc = state.recipes;
+    var keepFocus = document.activeElement && document.activeElement.id === 'mlSearch';
+    el.body.textContent = '';
+    if (state.swap) el.body.appendChild(swapBar());
+    if (!state.flash) say(state.swap ? fill(T('ML_CHANGE_PICK'), { day: state.swap.label }) : T('ML_RECIPES_OPEN'));
+    var tools = node('div', 'ml-tools');
+    var sorts = node('div', 'ml-sorts');
+    [['new', 'ML_SORT_NEW'], ['fav', 'ML_SORT_FAV'], ['often', 'ML_SORT_OFTEN']].forEach(function (s) {
+      var b = button('ml-sort', T(s[1]), function () { if (rc.sort !== s[0]) { rc.sort = s[0]; loadRecipes(true); } });
+      b.setAttribute('aria-pressed', rc.sort === s[0] ? 'true' : 'false');
+      sorts.appendChild(b);
+    });
+    tools.appendChild(sorts);
+    var search = node('input', 'ml-input ml-search');
+    search.id = 'mlSearch';
+    search.type = 'search';
+    search.maxLength = 40;
+    search.placeholder = T('ML_SEARCH');
+    search.value = rc.q;
+    search.addEventListener('input', function () {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(function () { rc.q = search.value.trim(); loadRecipes(true); }, 450);
+    });
+    tools.appendChild(search);
+    el.body.appendChild(tools);
+
+    var grid = node('div', 'ml-recipes');
+    rc.list.forEach(function (r) { grid.appendChild(recipeCard(r)); });
+    el.body.appendChild(grid);
+    if (!rc.list.length) el.body.appendChild(node('div', 'ml-note', T('ML_RECIPES_EMPTY')));
+    if (rc.next !== null && rc.list.length) {
+      var more = button('ghost ml-more', T('ML_MORE'), function () { loadRecipes(false); });
+      el.body.appendChild(more);
+      if (root.IntersectionObserver) {   // 下までスクロールしたら続きを読む
+        if (observer) observer.disconnect();
+        observer = new IntersectionObserver(function (es) { if (es[0].isIntersecting) loadRecipes(false); }, { rootMargin: '200px' });
+        observer.observe(more);
+      }
+    }
+    if (keepFocus) { search.focus(); try { search.setSelectionRange(search.value.length, search.value.length); } catch (e) { /* なくてもよい */ } }
+  }
+
+  function recipeCard(r) {
+    var c = node('button', 'ml-card k');
+    c.type = 'button';
+    c.appendChild(photoBox(r.photo, 'card'));
+    c.appendChild(node('div', 'ml-card-name', r.name));
+    var meta = recipeMeta(state.texts, r);
+    if (meta) c.appendChild(node('div', 'ml-card-meta', meta));
+    c.addEventListener('click', function () { openRecipe(r); });
+    return c;
+  }
+
+  function openRecipe(r) {
+    var parts = [photoBox(r.photo, 'large', true), node('div', 'ml-detail-name', r.name)];
+    var dl = node('dl', 'ml-detail');
+    function item(label, value) { if (!value) return; dl.appendChild(node('dt', '', label)); dl.appendChild(node('dd', '', value)); }
+    item(T('ML_ITEMS'), r.items);
+    item(T('ML_HOTCOOK'), r.hotcook);
+    parts.push(dl);
+    var facts = [r.good ? fill(T('ML_GOOD'), { n: r.good }) : '', r.count ? fill(T('ML_COUNT'), { n: r.count }) : '',
+                 r.last ? fill(T('ML_LAST'), { day: md(r.last) }) : ''].filter(Boolean);
+    if (facts.length) parts.push(node('div', 'ml-sub ml-facts', facts.join('　')));
+    if (safeUrl(r.url)) parts.push(button('ghost ml-wide', T('ML_RECIPE'), function () { openUrl(r.url); }));
+    var main = state.swap
+      ? button('gold ml-wide shine', T('ML_SWAP'), function () { sendSwap(r); })
+      : button('gold ml-wide shine', T('ML_WANT'), function () { want(r, main); });
+    parts.push(main);
+    parts.push(button('link', T('ML_BACK'), closeSheet));
+    openSheet(parts);
+  }
+
+  function want(r, btn) {
+    if (state.busy) return;
+    state.busy = true;
+    btn.setAttribute('aria-busy', 'true');
+    call({ action: 'liff_recipe_want', id: r.id, name: r.name }).then(function (res) {
+      state.busy = false;
+      closeSheet();
+      flash((res && res.message) || T('LIFF_FAILED'), !(res && res.ok));
+    }).catch(function () { state.busy = false; closeSheet(); flash(T('LIFF_FAILED'), true); });
+  }
+
+  // ---- 在庫 ----
+  function loadStock() {
+    loadingNote();
+    return call({ action: 'liff_stock_list' }).then(function (r) {
+      if (!r || !r.ok) return failed(r);
+      state.texts = r.texts || state.texts;
+      state.stock = r;
+      renderStock();
+    }).catch(function () { flash(T('LIFF_FAILED') || EARLY.CONNECT, true); });
+  }
+
+  function renderStock() {
+    var s = state.stock;
+    el.body.textContent = '';
+    if (!state.flash) say(s.groups.length ? T('ML_STOCK_OPEN') : T('ML_STOCK_EMPTY'));
+    s.groups.forEach(function (g) {
+      var sec = node('section', 'ml-stock-group');
+      sec.appendChild(node('div', 'ml-stock-cat', g.category));
+      g.items.forEach(function (it) { sec.appendChild(stockRow(it)); });
+      el.body.appendChild(sec);
+    });
+    el.body.appendChild(stockAdd());
+  }
+
+  function stockRow(it) {
+    var row = node('div', 'ml-stock-row');
+    var name = node('div', 'ml-stock-name');
+    name.appendChild(node('div', 'ml-stock-item', it.name));
+    var by = stockBy(state.texts, it);
+    if (by) name.appendChild(node('div', 'ml-stock-by', by));
+    row.appendChild(name);
+    var btns = node('div', 'ml-stock-btns');
+    state.stock.states.forEach(function (st) {
+      var b = button('ml-state ' + stateClass(st), state.stock.labels[st] || st, function () { setStock(it, st); });
+      b.setAttribute('aria-pressed', it.state === st ? 'true' : 'false');
+      btns.appendChild(b);
+    });
+    row.appendChild(btns);
+    return row;
+  }
+
+  function setStock(it, st) {
+    if (state.busy || it.state === st) return;
+    state.busy = true;
+    call({ action: 'liff_stock_set', row: it.row, name: it.name, state: st }).then(function (r) {
+      state.busy = false;
+      if (!r || !r.ok) { flash((r && r.message) || T('LIFF_FAILED'), true); return; }
+      it.state = r.item.state; it.by = r.item.by; it.at = r.item.at;
+      state.flash = r.message;
+      renderStock();
+      say(r.message);
+    }).catch(function () { state.busy = false; flash(T('LIFF_FAILED'), true); });
+  }
+
+  function stockAdd() {
+    var s = state.stock;
+    var box = node('section', 'ml-add');
+    box.appendChild(node('div', 'ml-stock-cat', T('ML_STOCK_ADD')));
+    var cat = node('select', 'ml-input');
+    cat.setAttribute('aria-label', T('ML_STOCK_CATEGORY'));
+    s.categories.forEach(function (c) { var o = node('option', '', c); o.value = c; cat.appendChild(o); });
+    var other = node('option', '', T('ML_STOCK_NEW_CATEGORY'));
+    other.value = '';
+    cat.appendChild(other);
+    var newCat = node('input', 'ml-input');
+    newCat.type = 'text';
+    newCat.maxLength = 20;
+    newCat.placeholder = T('ML_STOCK_NEW_CATEGORY');
+    newCat.hidden = true;
+    cat.addEventListener('change', function () { newCat.hidden = cat.value !== ''; if (!newCat.hidden) newCat.focus(); });
+    var name = node('input', 'ml-input');
+    name.type = 'text';
+    name.maxLength = 30;
+    name.placeholder = T('ML_STOCK_NAME');
+    var add = button('gold ml-wide', T('ML_STOCK_ADD'), function () {
+      var category = cat.value || newCat.value.trim();
+      if (!category || !name.value.trim() || state.busy) return;
+      state.busy = true;
+      add.setAttribute('aria-busy', 'true');
+      call({ action: 'liff_stock_add', category: category, name: name.value.trim() }).then(function (r) {
+        state.busy = false;
+        add.setAttribute('aria-busy', 'false');
+        if (!r || !r.ok) { flash((r && r.message) || T('LIFF_FAILED'), true); return; }
+        state.stock = null;
+        state.flash = r.message;
+        loadStock().then(function () { say(r.message); });
+      }).catch(function () { state.busy = false; flash(T('LIFF_FAILED'), true); });
+    });
+    [cat, newCat, name, add].forEach(function (n) { box.appendChild(n); });
+    return box;
+  }
+
+  // ---- はじめ ----
+  el.tabs.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-view]');
+    if (b) go(b.dataset.view);
+  });
+  el.sheet.addEventListener('click', function (e) { if (e.target === el.sheet) closeSheet(); });
+  renderHead();
+
+  if (!config.liffId || !config.gasUrl || !root.liff) { say(EARLY.NO_CONFIG, true); return; }
+  liff.init({ liffId: config.liffId })
+    .then(function () {
+      if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
+      show();
+    })
+    .catch(function () { say(EARLY.CONNECT, true); });
+})(this);

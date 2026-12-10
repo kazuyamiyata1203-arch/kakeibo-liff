@@ -5,6 +5,8 @@
  * ・予定の中身はこのファイルには書かない（開いたときに GAS から受け取る）。セリフも GAS の messages.gs から
  * ・予定の行を押すと「編集」「消す」を選ぶ。編集は入力画面を中身入りで開き、「書き留める」で書き直す（16）
  * ・ごみの日（16）は GAS から月ごとに受け取り、日付に ◇ の印、その日の一覧の上に種類を出す（予定ではないので押せない）
+ * ・パパのお弁当（B）：献立サポートが働いている人にだけ GAS が bento を渡す。日付に小さな印。パパ（bentoEdit）は
+ *   選んだ日の一覧の上のボタンで付け外しできる（「お弁当予定」シート。LINE のお弁当と同じデータ）。ママは印だけ
  * ・前半は計算だけ（テストで確かめる）、後半が画面の操作
  */
 (function (root) {
@@ -70,8 +72,9 @@
   }
 
   /** 月の表のます目。日曜はじまり。予定のある日は、だれの予定かの点（奥様・旦那様・家族の順）。
-   *  garbage（{ "yyyy-MM-dd": ["プラ", …] }。16）があれば、ごみの日は gomi に種類（印を付ける）。 */
-  function monthCells(y, m, today, sel, events, garbage) {
+   *  garbage（{ "yyyy-MM-dd": ["プラ", …] }。16）があれば、ごみの日は gomi に種類（印を付ける）。
+   *  bento（{ "yyyy-MM-dd": true }。B）があれば、お弁当の日は bento: true。 */
+  function monthCells(y, m, today, sel, events, garbage, bento) {
     var first = ymd(y, m, 1);
     var cells = [];
     for (var i = 0; i < dow(first); i++) cells.push({ blank: true });
@@ -82,6 +85,7 @@
         date: date, day: d, dow: dow(date), today: date === today, sel: date === sel, count: evs.length,
         who: WHO_ORDER.filter(function (w) { return evs.some(function (e) { return e.who === w; }); }),
         gomi: (garbage && garbage[date]) || [],
+        bento: !!(bento && bento[date]),
       });
     }
     return cells;
@@ -142,6 +146,7 @@
   var state = {
     texts: null, today: '', y: 0, m: 0, sel: '', tab: 'cal', events: {}, defaultWho: '奥様', who: WHO_ORDER,
     garbage: {},  // ごみの日（16）。{ "yyyy-MM-dd": ["プラ", …] }。見た月の分を GAS から受け取って足していく
+    bento: {}, bentoOn: false, bentoEdit: false, bentoTexts: {},   // パパのお弁当（B）。GAS が渡したときだけ bentoOn
     flash: '', flashError: false, confirming: null, confirmStep: '', busy: false,
     form: null,   // { editId（直すときの予定の ID。書くときは ''）, date, title, hh, mm, who, requestId }（formFor）
   };
@@ -200,6 +205,11 @@
     Object.keys(state.garbage).forEach(function (d) { if (d.indexOf(month) === 0) delete state.garbage[d]; });
     var g = r.garbage || {};
     Object.keys(g).forEach(function (d) { state.garbage[d] = g[d]; });
+    if (r.bento) {   // お弁当の日（B）：その月と今日から先の分は、届いたものに置き換える
+      state.bentoOn = true;
+      Object.keys(state.bento).forEach(function (d) { if (d.indexOf(month) === 0 || d >= state.today) delete state.bento[d]; });
+      Object.keys(r.bento).forEach(function (d) { if (r.bento[d]) state.bento[d] = true; });
+    }
   }
 
   function load() {
@@ -234,13 +244,14 @@
 
     var events = eventList();
     el.grid.textContent = '';
-    monthCells(state.y, state.m, state.today, state.sel, events, state.garbage).forEach(function (c) {
+    monthCells(state.y, state.m, state.today, state.sel, events, state.garbage, state.bento).forEach(function (c) {
       var b = document.createElement('button');
       b.type = 'button';
       if (c.blank) { b.className = 'cal-cell blank'; b.tabIndex = -1; b.setAttribute('aria-hidden', 'true'); el.grid.appendChild(b); return; }
       b.className = 'cal-cell' + (c.today ? ' today' : '') + (c.sel ? ' sel' : '') + (c.dow === 0 ? ' sun' : c.dow === 6 ? ' sat' : '');
       b.setAttribute('aria-label', state.m + '月' + c.day + '日' + (c.count ? '、予定' + c.count + '件' : '') +
-                                   (c.gomi.length ? '、' + c.gomi.join('・') + 'の日' : ''));
+                                   (c.gomi.length ? '、' + c.gomi.join('・') + 'の日' : '') +
+                                   (c.bento ? '、' + (state.bentoTexts.ML_BENTO_DAY || 'お弁当の日') : ''));
       if (c.sel) b.setAttribute('aria-current', 'date');
       var num = document.createElement('span');
       num.className = 'cal-num';
@@ -256,6 +267,11 @@
         var gomi = document.createElement('span');
         gomi.className = 'cal-gomi';
         dots.appendChild(gomi);
+      }
+      if (c.bento) {   // お弁当の日（B）：小さな四角の印
+        var bt = document.createElement('span');
+        bt.className = 'cal-bento';
+        dots.appendChild(bt);
       }
       b.appendChild(num);
       b.appendChild(dots);
@@ -290,6 +306,7 @@
       });
       el.items.appendChild(gr);
     }
+    if (state.tab === 'cal' && state.bentoOn && (state.bento[state.sel] || state.bentoEdit)) el.items.appendChild(bentoRow());
     if (!items.length) {
       var none = document.createElement('div');
       none.className = 'cal-empty';
@@ -329,6 +346,44 @@
   }
 
   function clearFlash() { state.flash = ''; state.flashError = false; }
+
+  /** 選んだ日のお弁当（B）：印と、パパなら付け外しのボタン。 */
+  function bentoRow() {
+    var on = !!state.bento[state.sel];
+    var row = document.createElement('div');
+    row.className = 'cal-bento-row';
+    var label = document.createElement('span');
+    label.className = 'cal-bento-label' + (on ? ' on' : '');
+    var mark = document.createElement('i');
+    mark.className = 'cal-bento';
+    label.appendChild(mark);
+    label.appendChild(document.createTextNode(state.bentoTexts.ML_BENTO_DAY || 'お弁当の日'));
+    row.appendChild(label);
+    if (state.bentoEdit) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'cal-bento-toggle k';
+      b.textContent = on ? state.bentoTexts.ML_BENTO_TOGGLE_OFF : state.bentoTexts.ML_BENTO_TOGGLE_ON;
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.addEventListener('click', function () { toggleBento(state.sel, !on, b); });
+      row.appendChild(b);
+    }
+    return row;
+  }
+
+  function toggleBento(date, on, btn) {
+    if (state.busy) return;
+    state.busy = true;
+    btn.setAttribute('aria-busy', 'true');
+    call({ action: 'liff_menu_bento', date: date, on: on })
+      .then(function (r) {
+        state.busy = false;
+        if (!r || !r.ok) { flash((r && r.message) || state.texts.LIFF_FAILED, true); return; }
+        if (r.on) state.bento[date] = true; else delete state.bento[date];
+        flash(r.message);
+      })
+      .catch(function () { state.busy = false; flash(state.texts.LIFF_FAILED, true); });
+  }
 
   /** 背の低い画面で日付を押したとき、その日の予定の一覧が画面の下に隠れていれば、見えるところまで動かす。 */
   function showList() {
@@ -546,6 +601,16 @@
     state.sel = r.today;
     state.defaultWho = r.defaultWho;
     state.who = r.who || WHO_ORDER;
+    state.bentoEdit = !!r.bentoEdit;
+    state.bentoTexts = r.bentoTexts || {};
+    if (r.bento) {   // お弁当の印の説明（B。献立サポートが働いている人だけ）
+      var lg = document.createElement('span');
+      var li = document.createElement('i');
+      li.className = 'cal-bento';
+      lg.appendChild(li);
+      lg.appendChild(document.createTextNode(state.bentoTexts.ML_BENTO_DAY || 'お弁当の日'));
+      document.querySelector('.cal-legend').appendChild(lg);
+    }
     el.title.placeholder = r.texts.CAL_TITLE_PLACEHOLDER;
     merge(r);
     el.tabs.addEventListener('click', function (e) {

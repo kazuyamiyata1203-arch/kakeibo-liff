@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#2a2a2d">
   <title>現金出納帳</title>
-  <!-- どちらの画面か（?view=calendar なら予定カレンダー）を、描く前に決める -->
+  <!-- どの画面か（?view=calendar なら予定カレンダー、?view=menu・recipes・stock なら献立の画面）を、描く前に決める -->
   <script src="view.js"></script>
   <!-- フォント（Google Fonts。無料）：日本語は Zen Maru Gothic、数字・欧文は Quicksand -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&family=Quicksand:wght@500;700&display=swap">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="calendar.css">
+  <link rel="stylesheet" href="menu.css">
 </head>
 <body>
   <!-- 背景と金の二重枠（画面に固定。押せない飾り） -->
@@ -211,6 +212,27 @@
     </section>
   </main>
 
+  <!-- ===== 献立の画面（B。?view=menu・recipes・stock のときだけ menu.js が出す） ===== -->
+  <main class="ml" id="ml" hidden>
+    <header class="head">
+      <div class="titles">
+        <div class="title-fr" id="mlFr"></div>
+        <div class="title-jp" id="mlJp"></div>
+      </div>
+    </header>
+    <nav class="ml-tabs" id="mlTabs" role="tablist">
+      <button type="button" class="ml-tab k" role="tab" data-view="menu">献立</button>
+      <button type="button" class="ml-tab k" role="tab" data-view="recipes">レシピ帳</button>
+      <button type="button" class="ml-tab k" role="tab" data-view="stock">在庫</button>
+    </nav>
+    <p class="ml-line" id="mlBubble" role="status" aria-live="polite">…</p>
+    <section class="ml-body" id="mlBody"></section>
+    <!-- 下から出る欄（承認の確認・レシピの詳しく） -->
+    <div class="ml-sheet" id="mlSheet" hidden>
+      <div class="ml-sheet-in" id="mlSheetBody" role="dialog" aria-modal="true"></div>
+    </div>
+  </main>
+
   <!-- LIFF SDK（LINE 公式。最新の 2.x） -->
   <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
   <!-- LIFF ID と記録の送り先（GAS の Webアプリの URL）。config.example.js をまねて作る -->
@@ -218,5 +240,6 @@
   <script src="keypad.js"></script>
   <script src="app.js"></script>
   <script src="calendar.js"></script>
+  <script src="menu.js"></script>
 </body>
 </html>

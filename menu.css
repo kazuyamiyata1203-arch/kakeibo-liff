@@ -1,0 +1,159 @@
+/* 献立の画面（B。?view=menu・recipes・stock のときだけ）。テンキーと同じ黒とグレーの背景・金の二重枠（style.css）を使う。
+   ボタン（.gold・.ghost・.link・.k）・確認の欄（.confirm-text・.confirm-buttons）は style.css を共用する。
+   ここに書くものは、すべて .ml・.ml-… のクラスか html[data-view="…"] の下だけに効く（テンキー・カレンダーの見た目は変えない） */
+
+/* ---- 献立の画面のときはテンキーの部分を出さない（背景・金の枠はそのまま） ---- */
+html[data-view="menu"] .app,
+html[data-view="recipes"] .app,
+html[data-view="stock"] .app { display: none !important; }
+
+/* ---- 全体 ---- */
+.ml {
+  position: relative; max-width: 480px; margin: 0 auto;
+  min-height: 100vh; min-height: 100dvh;
+  display: flex; flex-direction: column;
+  padding: 0 0 calc(24px + env(safe-area-inset-bottom));
+  color: var(--text);
+}
+.ml .head { padding-top: 26px; }
+.ml-tabs {
+  margin: 12px var(--side) 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  border: 1px solid rgba(201, 169, 97, 0.45);
+}
+.ml-tab {
+  min-height: 36px; border: none; padding: 0; background: transparent; color: var(--text-sub);
+  font-size: 12px; font-weight: 700; letter-spacing: 2px; white-space: nowrap;
+}
+.ml-tab + .ml-tab { border-left: 1px solid rgba(201, 169, 97, 0.3); }
+.ml-tab[aria-selected="true"] {
+  background: linear-gradient(180deg, #38383c, #222225); color: var(--gold-light); box-shadow: inset 0 -2px 0 var(--gold);
+}
+.ml-line {
+  margin: 12px var(--side) 0; font-size: 13px; line-height: 1.6; text-align: center;
+  white-space: pre-line; min-height: 3.2em; letter-spacing: 0.5px;
+}
+.ml-line.error { color: #f0b8a8; }
+.ml-body { display: flex; flex-direction: column; gap: 14px; padding: 6px var(--side) 0; }
+.ml-note { padding: 18px 4px; font-size: 13px; color: var(--text-dim); text-align: center; }
+.ml-sub { font-size: 12px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
+
+/* ---- 献立の一覧：区切りの箱 ---- */
+.ml-period { border: 1px solid rgba(201, 169, 97, 0.5); background: rgba(20, 20, 22, 0.55); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.ml-period-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--gold); padding-bottom: 6px; }
+.ml-period-title { font-size: 13px; font-weight: 700; letter-spacing: 1px; color: var(--gold-light); min-width: 0; overflow-wrap: anywhere; }
+.ml-status {
+  flex-shrink: 0; font-size: 11px; font-weight: 700; letter-spacing: 1px; padding: 3px 9px; border-radius: 10px;
+  border: 1px solid rgba(201, 169, 97, 0.5); color: var(--text-sub);
+}
+.ml-status.st-wait { background: linear-gradient(180deg, #e6cf8e, #a8853f); color: var(--ink); border-color: var(--gold-light); }
+.ml-status.st-ok, .ml-status.st-auto { color: #9fc9b0; border-color: rgba(159, 201, 176, 0.6); }
+.ml-status.st-ordered { color: #8fd3d0; border-color: rgba(143, 211, 208, 0.6); }
+.ml-status.st-change { color: #e2a9b4; border-color: rgba(226, 169, 180, 0.6); }
+
+.ml-day { display: flex; gap: 10px; align-items: flex-start; padding-bottom: 10px; border-bottom: 1px solid var(--line-soft); }
+.ml-day:last-of-type { border-bottom: none; padding-bottom: 0; }
+.ml-day-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ml-day-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ml-date { font-family: var(--num); font-weight: 700; font-size: 13px; color: var(--gold-light); letter-spacing: 0.5px; }
+.ml-dish { font-size: 15px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.ml-dish.none { font-size: 13px; font-weight: 500; color: var(--text-dim); }
+.ml-chip { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 9px; white-space: nowrap; }
+.ml-chip.bento { color: #141416; background: #f0b27a; }
+.ml-chip.dup { color: #e2a9b4; border: 1px solid rgba(226, 169, 180, 0.6); }
+.ml-day-acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.ml-mini {
+  min-height: 32px; padding: 0 12px; border-radius: 12px; border: 1px solid rgba(201, 169, 97, 0.45);
+  background: transparent; color: var(--text-sub); font-size: 12px; letter-spacing: 1px;
+}
+.ml-mini.change { color: var(--gold-light); border-color: var(--gold); }
+.ml-approve { min-height: 46px; }
+
+.ml-thu { border: 1px dashed rgba(201, 169, 97, 0.45); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.ml-thu-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ml-thu-name { font-size: 14px; font-weight: 700; color: #8fd3d0; letter-spacing: 1px; }
+
+/* ---- 写真の枠 ---- */
+.ml-photo { position: relative; overflow: hidden; background: #141416; border: 1px solid rgba(201, 169, 97, 0.4); flex-shrink: 0; }
+.ml-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ml-photo.small { width: 64px; height: 64px; }
+.ml-photo.card { width: 100%; aspect-ratio: 4 / 3; }
+.ml-photo.large { width: 100%; aspect-ratio: 4 / 3; }
+.ml-photo.none { display: flex; align-items: center; justify-content: center; }
+.ml-photo-none { font-family: var(--num); font-style: italic; font-size: 11px; color: var(--text-dim); letter-spacing: 1px; }
+.ml-photo.loading { background: linear-gradient(100deg, #141416 30%, #232326 50%, #141416 70%); background-size: 200% 100%; animation: ml-wait 1.4s linear infinite; }
+@keyframes ml-wait { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* ---- レシピ帳 ---- */
+.ml-tools { display: flex; flex-direction: column; gap: 8px; }
+.ml-sorts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ml-sort {
+  min-height: 34px; border-radius: 10px; padding: 0; font-size: 12px; font-weight: 700; letter-spacing: 1px;
+  background: rgba(5, 5, 6, 0.35); color: var(--text); border: 1px solid rgba(201, 169, 97, 0.3); white-space: nowrap;
+}
+.ml-sort[aria-pressed="true"] { background: linear-gradient(180deg, #e6cf8e, #a8853f); color: var(--ink); border-color: var(--gold-light); }
+.ml-input {
+  min-height: 44px; border-radius: 12px; border: 1px solid rgba(201, 169, 97, 0.45); background: rgba(5, 5, 6, 0.4);
+  color: var(--gold-light); font-family: inherit; font-size: 16px; padding: 0 12px; width: 100%;
+}
+.ml-input::placeholder { color: var(--text-dim); }
+.ml-input:focus { outline: none; border-color: var(--gold); }
+.ml textarea.ml-input { padding: 10px 12px; resize: vertical; line-height: 1.5; }
+.ml select.ml-input { appearance: none; -webkit-appearance: none; }
+.ml-recipes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ml-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 6px; min-width: 0; text-align: left;
+  background: rgba(20, 20, 22, 0.6); border: 1px solid rgba(201, 169, 97, 0.35); color: var(--text);
+}
+.ml-card-name { font-size: 13px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+.ml-card-meta { font-size: 11px; color: var(--text-dim); }
+.ml-more { width: 100%; }
+.ml-swap { border: 1px solid var(--gold); background: #1a1a1c; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.ml-swap-text { font-family: var(--num); font-weight: 700; font-size: 15px; color: var(--gold-light); }
+.ml-swap .confirm-buttons button { letter-spacing: 1px; font-size: 13px; white-space: nowrap; }
+
+/* ---- 下から出る欄（承認の確認・レシピの詳しく） ---- */
+.ml-sheet {
+  position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, 0.6);
+  display: flex; align-items: flex-end; justify-content: center; overflow-y: auto;
+}
+.ml-sheet-in {
+  width: 100%; max-width: 480px; max-height: 92vh; max-height: 92dvh; overflow-y: auto;
+  background: #1a1a1c; border-top: 1px solid var(--gold); padding: 16px var(--side) calc(18px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 12px;
+}
+.ml-detail-name { font-size: 18px; font-weight: 700; color: var(--gold-light); letter-spacing: 1px; overflow-wrap: anywhere; }
+.ml-detail { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; font-size: 13px; }
+.ml-detail dt { color: var(--text-dim); white-space: nowrap; }
+.ml-detail dd { margin: 0; overflow-wrap: anywhere; }
+.ml-wide { width: 100%; min-height: 48px; }
+.ml-sheet-in .link { align-self: center; }
+
+/* ---- 在庫 ---- */
+.ml-stock-group { display: flex; flex-direction: column; }
+.ml-stock-cat { font-size: 13px; font-weight: 700; letter-spacing: 3px; color: var(--gold-light); border-bottom: 1px solid var(--gold); padding-bottom: 5px; }
+.ml-stock-row { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--line-soft); }
+.ml-stock-name { flex: 1; min-width: 0; }
+.ml-stock-item { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.ml-stock-by { font-size: 10.5px; color: var(--text-dim); margin-top: 2px; }
+.ml-stock-btns { display: grid; grid-template-columns: repeat(3, 46px); gap: 4px; flex-shrink: 0; }
+.ml-state {
+  min-height: 34px; padding: 0; border-radius: 10px; font-size: 12px; font-weight: 700; white-space: nowrap;
+  background: rgba(5, 5, 6, 0.35); color: var(--text-dim); border: 1px solid rgba(201, 169, 97, 0.25);
+}
+.ml-state.ok[aria-pressed="true"] { background: #9fc9b0; color: #141416; border-color: #cfe6d8; }
+.ml-state.low[aria-pressed="true"] { background: linear-gradient(180deg, #e6cf8e, #a8853f); color: var(--ink); border-color: var(--gold-light); }
+.ml-state.out[aria-pressed="true"] { background: #e2a9b4; color: #141416; border-color: #f2d0d7; }
+.ml-add { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+
+/* 動きを減らす設定 */
+@media (prefers-reduced-motion: reduce) {
+  .ml-photo.loading { animation: none; }
+}
+
+/* 幅の狭いスマホ（360px 前後） */
+@media (max-width: 370px) {
+  .ml-tab { letter-spacing: 1px; }
+  .ml-stock-btns { grid-template-columns: repeat(3, 42px); }
+  .ml-state { font-size: 11.5px; }
+  .ml-sort { letter-spacing: 0; }
+}
