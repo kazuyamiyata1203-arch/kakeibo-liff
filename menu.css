@@ -87,6 +87,12 @@ html[data-view="stock"] .app { display: none !important; }
 .ml-lunch { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(201, 169, 97, 0.35); display: flex; flex-direction: column; gap: 3px; }
 .ml-lunch-dish { font-size: 14px; }
 .ml-lunch .ml-chip { align-self: flex-start; }
+/* F：晩ごはんの汁物・副菜と、たたんだメモ */
+.ml-side { font-size: 13px; color: var(--text-sub); padding-left: 1em; }
+.ml-memo { font-size: 12px; color: var(--text-sub); }
+.ml-memo-open { cursor: pointer; color: var(--gold); padding: 4px 0; list-style-position: inside; }
+.ml-memo-text { white-space: pre-wrap; word-break: break-word; line-height: 1.6; padding: 6px 8px; margin-top: 2px;
+                background: rgba(201, 169, 97, 0.08); border-left: 2px solid rgba(201, 169, 97, 0.45); }
 
 .ml-thu { border: 1px dashed rgba(201, 169, 97, 0.45); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .ml-thu-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

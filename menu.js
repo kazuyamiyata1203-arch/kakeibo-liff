@@ -349,7 +349,12 @@
     if (d.special) main.appendChild(node('div', 'ml-special', d.special.text));          // C2：特別な日
     var mark = d.lunch ? T('ML_DINNER_MARK') : '';                                    // E：お昼がある日は「晩：」「昼：」で分ける
     if (!(d.special && d.special.none)) main.appendChild(node('div', 'ml-dish' + (d.name ? '' : ' none'), mark + (d.name || T('ML_NO_DISH'))));
+    if (d.name && !(d.special && d.special.none)) {                                    // F：晩ごはんの汁物・副菜（空欄なら出さない）
+      if (d.soup) main.appendChild(node('div', 'ml-side', fill(T('ML_SOUP'), { name: d.soup })));
+      if (d.side) main.appendChild(node('div', 'ml-side', fill(T('ML_SIDE'), { name: d.side })));
+    }
     if (d.prep) main.appendChild(node('div', 'ml-sub', fill(T('ML_PREP'), { prep: d.prep })));
+    if (d.name && d.memo) main.appendChild(memoBox(d.memo));                          // F：メモ（たたんでおく）
     var acts = node('div', 'ml-day-acts');
     if (safeUrl(d.url)) acts.appendChild(button('ml-mini', T('ML_RECIPE'), function () { openUrl(d.url); }));
     if (d.changeable) acts.appendChild(button('ml-mini change', T('ML_CHANGE'), function () { startSwap(b, d, '晩'); }));
@@ -359,6 +364,14 @@
     mealsLines(state.texts, d.meals).forEach(function (s) { main.appendChild(node('div', 'ml-meals', s)); });   // D：食事予定
     row.appendChild(main);
     return row;
+  }
+
+  /** F：料理のメモ（量・取り分け方など）。長いので、たたんでおいて「メモを見る」を押すと開く。 */
+  function memoBox(text) {
+    var box = node('details', 'ml-memo');
+    box.appendChild(node('summary', 'ml-memo-open', T('ML_MEMO_OPEN')));
+    box.appendChild(node('div', 'ml-memo-text', text));
+    return box;
   }
 
   /** E：その日のお昼（料理名・被りの印・家で食べる人数・レシピ・変更）。 */
@@ -371,6 +384,7 @@
     if (l.need) sub.push(fill(T('ML_LUNCH_NEED'), { n: l.need }));
     if (sub.length) box.appendChild(node('div', 'ml-sub', sub.join(' ')));
     if (l.dup) box.appendChild(node('span', 'ml-chip dup', l.dup));
+    if (l.name && l.memo) box.appendChild(memoBox(l.memo));                            // F
     var acts = node('div', 'ml-day-acts');
     if (safeUrl(l.url)) acts.appendChild(button('ml-mini', T('ML_RECIPE'), function () { openUrl(l.url); }));
     if (l.changeable) acts.appendChild(button('ml-mini change', T('ML_CHANGE'), function () { startSwap(b, d, '昼'); }));
