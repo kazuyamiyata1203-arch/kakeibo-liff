@@ -83,6 +83,10 @@ html[data-view="stock"] .app { display: none !important; }
 .ml-lo-line { font-size: 12.5px; color: var(--text-sub); overflow-wrap: anywhere; }
 .ml-lo.passed .ml-lo-line:nth-child(2) { color: #e2a9b4; }
 .ml-meals { font-size: 11.5px; color: var(--text-dim); overflow-wrap: anywhere; }
+/* E：お昼ごはん（晩ごはんの下に、細い線で分けて少し小さく） */
+.ml-lunch { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(201, 169, 97, 0.35); display: flex; flex-direction: column; gap: 3px; }
+.ml-lunch-dish { font-size: 14px; }
+.ml-lunch .ml-chip { align-self: flex-start; }
 
 .ml-thu { border: 1px dashed rgba(201, 169, 97, 0.45); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .ml-thu-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

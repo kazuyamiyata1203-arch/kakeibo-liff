@@ -347,16 +347,35 @@
     if (d.special) top.appendChild(node('span', 'ml-chip special', d.special.kind));
     main.appendChild(top);
     if (d.special) main.appendChild(node('div', 'ml-special', d.special.text));          // C2：特別な日
-    if (!(d.special && d.special.none)) main.appendChild(node('div', 'ml-dish' + (d.name ? '' : ' none'), d.name || T('ML_NO_DISH')));
+    var mark = d.lunch ? T('ML_DINNER_MARK') : '';                                    // E：お昼がある日は「晩：」「昼：」で分ける
+    if (!(d.special && d.special.none)) main.appendChild(node('div', 'ml-dish' + (d.name ? '' : ' none'), mark + (d.name || T('ML_NO_DISH'))));
     if (d.prep) main.appendChild(node('div', 'ml-sub', fill(T('ML_PREP'), { prep: d.prep })));
-    mealsLines(state.texts, d.meals).forEach(function (s) { main.appendChild(node('div', 'ml-meals', s)); });   // D：食事予定
     var acts = node('div', 'ml-day-acts');
     if (safeUrl(d.url)) acts.appendChild(button('ml-mini', T('ML_RECIPE'), function () { openUrl(d.url); }));
-    if (d.changeable) acts.appendChild(button('ml-mini change', T('ML_CHANGE'), function () { startSwap(b, d); }));
+    if (d.changeable) acts.appendChild(button('ml-mini change', T('ML_CHANGE'), function () { startSwap(b, d, '晩'); }));
     if (d.specialEditable) acts.appendChild(specialButton(d));
     if (acts.children.length) main.appendChild(acts);
+    if (d.lunch) main.appendChild(lunchBox(b, d));                                     // E：お昼ごはん（評価のボタンはなし）
+    mealsLines(state.texts, d.meals).forEach(function (s) { main.appendChild(node('div', 'ml-meals', s)); });   // D：食事予定
     row.appendChild(main);
     return row;
+  }
+
+  /** E：その日のお昼（料理名・被りの印・家で食べる人数・レシピ・変更）。 */
+  function lunchBox(b, d) {
+    var l = d.lunch;
+    var box = node('div', 'ml-lunch');
+    var line = node('div', 'ml-dish ml-lunch-dish' + (l.name ? '' : ' none'), T('ML_LUNCH_MARK') + (l.name || T('ML_NO_DISH')));
+    box.appendChild(line);
+    var sub = [];
+    if (l.need) sub.push(fill(T('ML_LUNCH_NEED'), { n: l.need }));
+    if (sub.length) box.appendChild(node('div', 'ml-sub', sub.join(' ')));
+    if (l.dup) box.appendChild(node('span', 'ml-chip dup', l.dup));
+    var acts = node('div', 'ml-day-acts');
+    if (safeUrl(l.url)) acts.appendChild(button('ml-mini', T('ML_RECIPE'), function () { openUrl(l.url); }));
+    if (l.changeable) acts.appendChild(button('ml-mini change', T('ML_CHANGE'), function () { startSwap(b, d, '昼'); }));
+    if (acts.children.length) box.appendChild(acts);
+    return box;
   }
 
   function askApprove(b) {
@@ -444,8 +463,9 @@
   }
 
   // ---- 変更（差し替えを選ぶ） ----
-  function startSwap(b, d) {
-    state.swap = { p: b.key, d: d.date, label: d.label, reason: '' };
+  function startSwap(b, d, meal) {
+    var m = meal === '昼' ? '昼' : '晩';                                               // E：晩ごはんか昼ごはんか
+    state.swap = { p: b.key, d: d.date, m: m, label: d.label + (d.lunch ? ' ' + T(m === '昼' ? 'ML_LUNCH' : 'ML_DINNER') : ''), reason: '' };
     state.view = 'recipes';
     state.flash = '';
     closeSheet();
@@ -475,7 +495,7 @@
     var s = state.swap;
     if (!s || state.busy) return;
     state.busy = true;
-    var body = { action: 'liff_menu_change', p: s.p, d: s.d, reason: s.reason || '' };
+    var body = { action: 'liff_menu_change', p: s.p, d: s.d, m: s.m || '晩', reason: s.reason || '' };
     if (dish) body.dish = { id: dish.id, name: dish.name };
     call(body).then(function (r) {
       state.busy = false;
